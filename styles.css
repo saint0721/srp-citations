@@ -1,0 +1,17 @@
+/* Off-screen copy of the note used to estimate PDF pages (see updatePages in main.js). */
+.srp-page-measure {
+  position: fixed;
+  left: -20000px;
+  top: 0;
+  width: var(--srp-measure-width);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.srp-page-measure > .markdown-preview-view {
+  width: var(--srp-measure-width);
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--srp-measure-font, inherit);
+}
