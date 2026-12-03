@@ -30,6 +30,13 @@ function markNumberedHeadings(el) {
 }
 
 // Numbers follow the Saint Red Paper setting; with any other theme (no body.srp-theme) they are always shown.
+// A table whose cells hold image embeds is a figure laid out with a table; mark it for CSS (no :has needed).
+function markFigureTables(el) {
+  for (const t of el.querySelectorAll('table')) {
+    const embeds = [...t.querySelectorAll('.internal-embed')];
+    if (embeds.some((e) => /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i.test(e.getAttribute('src') || ''))) t.classList.add('srp-figure-table');
+  }
+}
 function numberingOn() { return !document.body.classList.contains('srp-theme') || document.body.classList.contains('srp-print-numbering'); }
 // Saint Red Paper defines --srp-accent-strong (this plugin's styles.css never does); its presence tells
 // the plugin to leave the drawing to the theme.
@@ -297,6 +304,7 @@ module.exports = class SrpCitations extends Plugin {
       step('boxes', () => this.markBoxes(el, ctx, labels));
       step('xrefs', () => this.wrapXrefs(el, labels));
       step('numbered headings', () => markNumberedHeadings(el));
+      step('figure tables', () => markFigureTables(el));
       step('title date', () => this.markTitleDate(el, ctx, file));
     });
     this.registerEditorExtension(livePreviewExtension(this));
@@ -415,6 +423,10 @@ module.exports = class SrpCitations extends Plugin {
       }
       const { text } = splitId(m[2]);
       p.classList.add('srp-table-caption');
+      // the block holding the caption, so CSS can reach the table after it without :has
+      // (reading view: the section div that holds only this paragraph; PDF export: the paragraph itself)
+      const host = p.parentElement;
+      (host && host.children.length === 1 ? host : p).classList.add('srp-caption-block');
       p.textContent = text;
       if (info) {
         const t = labels.tables.find((x) => x.caption && x.caption.line >= info.lineStart && x.caption.line <= info.lineEnd);

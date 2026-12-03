@@ -75,17 +75,17 @@ body:not(.srp-theme) .internal-embed.image-embed[data-srp-caption][data-srp-numb
 }
 
 /* a captioned table sits centered under its caption */
-body:not(.srp-theme) .markdown-rendered div:has(> p.srp-table-caption) + div table {
+body:not(.srp-theme) .markdown-rendered :is(.srp-caption-block + div table, p.srp-caption-block + table) {
   margin-inline: auto;
 }
 
 /* a table that only holds an image is a figure: centered, no rules */
-body:not(.srp-theme) :is(.markdown-rendered, .cm-table-widget) table:has(.internal-embed.image-embed) {
+body:not(.srp-theme) .markdown-rendered table.srp-figure-table {
   margin-inline: auto;
   border: 0;
 }
 
-body:not(.srp-theme) :is(.markdown-rendered, .cm-table-widget) table:has(.internal-embed.image-embed) :is(th, td, tr, thead) {
+body:not(.srp-theme) .markdown-rendered table.srp-figure-table :is(th, td, tr, thead) {
   border: 0;
   background: none;
 }
