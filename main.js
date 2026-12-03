@@ -298,7 +298,7 @@ module.exports = class SrpCitations extends Plugin {
     this.addCommand({
       id: 'renumber-citations',
       name: 'Renumber citations by first appearance',
-      editorCallback: (editor, view) => this.renumber(view.file),
+      editorCallback: (editor) => this.renumber(editor),
     });
 
     this.pageItem = this.addStatusBarItem();
@@ -314,6 +314,7 @@ module.exports = class SrpCitations extends Plugin {
   }
 
   onunload() {
+    clearTimeout(this.pageTimer);
     document.body.classList.remove('srp-citations-on');
   }
 
@@ -498,10 +499,11 @@ module.exports = class SrpCitations extends Plugin {
 
   // ----- renumber citations by first appearance -----
 
-  async renumber(file) {
-    if (!file) return;
+  // edits the open note through the Editor (keeps cursor, selection, and undo); only changed lines are replaced
+  renumber(editor) {
     let report = '';
-    await this.app.vault.process(file, (text) => {
+    const before = editor.getValue();
+    const after = ((text) => {
       const lines = text.split('\n');
       let headingAt = -1;
       lines.forEach((l, i) => { if (REF_HEADING.test(l)) headingAt = i; });
@@ -564,7 +566,13 @@ module.exports = class SrpCitations extends Plugin {
       refIdx.forEach((i, k) => { out[i] = entries[k].line; });
       report = `Renumbered ${map.size} references (${changed} citations changed${unused.length ? `, ${unused.length} uncited kept at the end` : ''}).`;
       return out.join('\n');
-    });
+    })(before);
+    if (after !== before) {
+      const a = after.split('\n'), b = before.split('\n');
+      const changes = [];
+      b.forEach((l, i) => { if (a[i] !== l) changes.push({ from: { line: i, ch: 0 }, to: { line: i, ch: l.length }, text: a[i] }); });
+      editor.transaction({ changes });
+    }
     new Notice(report);
   }
 
