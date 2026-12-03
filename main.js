@@ -31,10 +31,43 @@ function markNumberedHeadings(el) {
 
 // Numbers follow the Saint Red Paper setting; with any other theme (no body.srp-theme) they are always shown.
 // A table whose cells hold image embeds is a figure laid out with a table; mark it for CSS (no :has needed).
-function markFigureTables(el) {
+// Its caption below it (`그림:` / `Figure:` on the next lines) is marked too, so the table can sit on the caption.
+function markFigureTables(el, ctx, labels) {
+  const info = ctx && ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
+  const figTables = labels ? labels.figures.filter((f) => f.figTable) : [];
+  let k = 0;
   for (const t of el.querySelectorAll('table')) {
     const embeds = [...t.querySelectorAll('.internal-embed')];
-    if (embeds.some((e) => /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i.test(e.getAttribute('src') || ''))) t.classList.add('srp-figure-table');
+    if (!embeds.some((e) => /\.(png|jpe?g|gif|svg|webp|avif|bmp)$/i.test(e.getAttribute('src') || ''))) continue;
+    t.classList.add('srp-figure-table');
+    // reading view: the label whose table starts in this section; PDF export (no section info): the k-th one
+    const f = info ? figTables.find((x) => x.line >= info.lineStart && x.line <= info.lineEnd) : figTables[k];
+    k++;
+    if (f && f.capInfo && !f.capInfo.above) t.classList.add('srp-cap-below');
+  }
+}
+
+// The citation number that opens a reference entry carries the hanging indent (a negative start margin in CSS).
+function markRefNumbers(el) {
+  for (const entry of el.querySelectorAll('p.srp-ref-entry, .srp-ref-list > li')) {
+    const first = entry.querySelector('.srp-cite');
+    if (!first) continue;
+    const range = document.createRange();
+    range.setStart(entry, 0);
+    range.setEndBefore(first);
+    if (!range.toString().trim()) first.classList.add('srp-ref-num');
+  }
+}
+
+// A list under the reference heading whose entries are `[n] …` gets a class for the paper-style layout.
+function markRefLists(el, ctx, labels) {
+  if (!labels.refLines.size) return;
+  const info = ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
+  for (const list of el.querySelectorAll('ul, ol')) {
+    const items = [...list.children].filter((x) => x.tagName === 'LI');
+    if (!items.length) continue;
+    const ok = info ? labels.refLines.has(info.lineStart) : items.every((li) => /^\s*\[\d+\]/.test(li.textContent));
+    if (ok) list.classList.add('srp-ref-list');
   }
 }
 function numberingOn() { return !document.body.classList.contains('srp-theme') || document.body.classList.contains('srp-print-numbering'); }
@@ -197,6 +230,21 @@ function markSourceGap(el, ctx) {
   el.setAttribute('data-srp-gap', String(Math.min(n, 3)));
 }
 
+// The block right before a gapped block keeps no bottom margin (the gap supplies the space). Read from the source,
+// like the gap itself, so it does not depend on when the next block is rendered.
+function markBeforeGap(el, ctx) {
+  const info = ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
+  if (!info) return;
+  if (gapCache.text !== info.text) gapCache = { text: info.text, lines: info.text.split('\n') };
+  const lines = gapCache.lines;
+  const last = lines[info.lineEnd];
+  if (last === undefined || /^\s*#{1,6}\s/.test(last) || last.trim() === '---' || /^\s*#{1,6}\s/.test(lines[info.lineStart] || '')) return;
+  let m = info.lineEnd + 1;
+  while (m < lines.length && !(lines[m] || '').trim()) m++;
+  if (m >= lines.length || /^\s*#{1,6}\s/.test(lines[m])) return;
+  el.classList.add('srp-before-gap');
+}
+
 class TextWidget extends WidgetType {
   constructor(text, cls) { super(); this.text = text; this.cls = cls; }
   eq(o) { return o.text === this.text && o.cls === this.cls; }
@@ -246,10 +294,15 @@ function livePreviewExtension(plugin) {
           }
           if (gapLines.has(line.number - 1) && !touches(line.from, line.to)) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-caption-gap' })]);
           if (this.labels.refLines.has(line.number - 1)) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-ref-line' })]);
+          if (!line.length) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-blank-line' })]);
+          const refLine = this.labels.refLines.has(line.number - 1);
           CITE_ANY.lastIndex = 0;
           let c;
           while ((c = CITE_ANY.exec(line.text))) {
-            if (c[0].startsWith('\\')) ranges.push([line.from + c.index, line.from + c.index + c[0].length, Decoration.mark({ class: 'srp-cite' })]);
+            if (!c[0].startsWith('\\')) continue;
+            // the number that opens a reference line (not a list item: Obsidian already hangs those) carries the hanging indent
+            const lead = refLine && !/^\s*([-*+]|\d+\.)\s/.test(line.text) && !line.text.slice(0, c.index).trim();
+            ranges.push([line.from + c.index, line.from + c.index + c[0].length, Decoration.mark({ class: lead ? 'srp-cite srp-ref-num' : 'srp-cite' })]);
           }
           XREF.lastIndex = 0;
           let x;
@@ -266,6 +319,14 @@ function livePreviewExtension(plugin) {
       return b.finish();
     }
     syncFigures(view) {
+      // table widgets that hold a figure, and whether their caption sits below
+      for (const w of view.dom.querySelectorAll('.cm-table-widget')) {
+        let ln = -1;
+        try { ln = view.state.doc.lineAt(view.posAtDOM(w)).number - 1; } catch (e) {}
+        const f = this.labels.figures.find((x) => x.figTable && x.line <= ln && ln <= x.end);
+        w.classList.toggle('srp-figure-widget', !!f);
+        w.classList.toggle('srp-cap-below', !!(f && f.capInfo && !f.capInfo.above));
+      }
       for (const embed of view.dom.querySelectorAll('.internal-embed')) {
         const src = (embed.getAttribute('src') || '').split('/').pop();
         const alt = (embed.getAttribute('alt') || '').trim();
@@ -294,6 +355,7 @@ module.exports = class SrpCitations extends Plugin {
       // each step on its own: one failing step must not leave the block's citations and captions unmarked
       const step = (name, fn) => { try { return fn(); } catch (e) { console.error('srp-citations: ' + name, e); } };
       step('gap', () => markSourceGap(el, ctx));
+      step('before gap', () => markBeforeGap(el, ctx));
       const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
       let labels = { tables: [], figures: [], boxes: [], ids: new Map(), refLines: new Set() };
       if (file && file.extension === 'md') { try { labels = await this.labels(file); } catch (e) { console.error('srp-citations: labels', e); } }
@@ -303,8 +365,10 @@ module.exports = class SrpCitations extends Plugin {
       step('figure captions', () => this.markFigureCaptions(el, labels));
       step('boxes', () => this.markBoxes(el, ctx, labels));
       step('xrefs', () => this.wrapXrefs(el, labels));
+      step('reference numbers', () => markRefNumbers(el));
       step('numbered headings', () => markNumberedHeadings(el));
-      step('figure tables', () => markFigureTables(el));
+      step('figure tables', () => markFigureTables(el, ctx, labels));
+      step('reference lists', () => markRefLists(el, ctx, labels));
       step('title date', () => this.markTitleDate(el, ctx, file));
     });
     this.registerEditorExtension(livePreviewExtension(this));
@@ -417,6 +481,8 @@ module.exports = class SrpCitations extends Plugin {
           : labels.figures.find((x) => x.figTable && x.capInfo && x.caption === capText);
         if (!f) continue;
         p.classList.add('srp-figure-caption', f.capInfo.above ? 'is-above' : 'is-below');
+        const fhost = p.parentElement;
+        (fhost && fhost.children.length === 1 ? fhost : p).classList.add('srp-figcap-block', f.capInfo.above ? 'is-above' : 'is-below');
         p.textContent = f.caption;
         p.setAttribute('data-srp-number', String(f.number));
         continue;
