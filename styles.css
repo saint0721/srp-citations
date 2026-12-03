@@ -112,8 +112,13 @@ body:not(.srp-theme) .cm-line.srp-ref-line {
   padding-left: 2em;
 }
 
-body:not(.srp-theme) .srp-ref-num {
+body:not(.srp-theme) .markdown-rendered .srp-ref-num,
+body:not(.srp-theme) .cm-line.srp-ref-line:not(.HyperMD-list-line)::before {
   margin-inline-start: -2em;
+}
+
+body:not(.srp-theme) .cm-line.srp-ref-line:not(.HyperMD-list-line)::before {
+  content: "";
 }
 
 body:not(.srp-theme) p.srp-ref-entry {

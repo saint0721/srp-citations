@@ -295,14 +295,10 @@ function livePreviewExtension(plugin) {
           if (gapLines.has(line.number - 1) && !touches(line.from, line.to)) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-caption-gap' })]);
           if (this.labels.refLines.has(line.number - 1)) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-ref-line' })]);
           if (!line.length) ranges.push([line.from, line.from, Decoration.line({ class: 'srp-blank-line' })]);
-          const refLine = this.labels.refLines.has(line.number - 1);
           CITE_ANY.lastIndex = 0;
           let c;
           while ((c = CITE_ANY.exec(line.text))) {
-            if (!c[0].startsWith('\\')) continue;
-            // the number that opens a reference line (not a list item: Obsidian already hangs those) carries the hanging indent
-            const lead = refLine && !/^\s*([-*+]|\d+\.)\s/.test(line.text) && !line.text.slice(0, c.index).trim();
-            ranges.push([line.from + c.index, line.from + c.index + c[0].length, Decoration.mark({ class: lead ? 'srp-cite srp-ref-num' : 'srp-cite' })]);
+            if (c[0].startsWith('\\')) ranges.push([line.from + c.index, line.from + c.index + c[0].length, Decoration.mark({ class: 'srp-cite' })]);
           }
           XREF.lastIndex = 0;
           let x;

@@ -1,7 +1,7 @@
 {
   "id": "srp-citations",
   "name": "SRP Citations",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minAppVersion": "1.4.0",
   "description": "Make citations clickable and number table and figure captions, boxes, and cross-references in your notes, in any theme.",
   "author": "saintkim",
