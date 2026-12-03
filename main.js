@@ -29,7 +29,14 @@ function markNumberedHeadings(el) {
   for (const h of hs) if (/^\s*(\d+(\.\d+)*|[IVX]+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\.?\s/.test(h.textContent)) h.classList.add('srp-numbered-heading');
 }
 
-function numberingOn() { return document.body.classList.contains('srp-print-numbering'); }
+// Numbers follow the Saint Red Paper setting; with any other theme (no body.srp-theme) they are always shown.
+function numberingOn() { return !document.body.classList.contains('srp-theme') || document.body.classList.contains('srp-print-numbering'); }
+// Saint Red Paper defines --srp-accent-strong (this plugin's styles.css never does); its presence tells
+// the plugin to leave the drawing to the theme.
+function detectTheme() {
+  const on = !!getComputedStyle(document.body).getPropertyValue('--srp-accent-strong').trim();
+  document.body.classList.toggle('srp-theme', on);
+}
 function tableLabel() { return cssLabel('--srp-table-label', 'Table'); }
 function figureLabel() { return cssLabel('--srp-figure-label', 'Figure'); }
 function splitId(text) {
@@ -271,6 +278,8 @@ function livePreviewExtension(plugin) {
 module.exports = class SrpCitations extends Plugin {
   async onload() {
     document.body.classList.add('srp-citations-on');  // the theme hides its 'needs SRP Citations' hint
+    detectTheme();
+    this.registerEvent(this.app.workspace.on('css-change', () => detectTheme()));
     this.refCache = new Map();
     this.labelCache = new Map();
 
@@ -315,7 +324,7 @@ module.exports = class SrpCitations extends Plugin {
 
   onunload() {
     clearTimeout(this.pageTimer);
-    document.body.classList.remove('srp-citations-on');
+    document.body.classList.remove('srp-citations-on', 'srp-theme');
   }
 
   // The note's `# Title` (its first heading) carries the date from the properties (updated, else date, else created);

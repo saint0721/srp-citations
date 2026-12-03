@@ -1,14 +1,20 @@
 # SRP Citations
 
-The companion plugin for the [Saint Red Paper](https://github.com/saint0721/saint-red-paper) theme. It reads your notes and adds the paper features a theme cannot do on its own: citations you can follow, numbered captions and boxes, and cross-references that always show the current number.
+Paper-style citations, captions, and cross-references for Obsidian notes. Write plain Markdown, and the plugin makes citation numbers clickable, numbers your tables, figures, and hypothesis boxes, and keeps every `@tab:` / `@fig:` / `@hyp:` reference pointing at the right number.
+
+It was built as the companion to the [Saint Red Paper](https://github.com/saint0721/saint-red-paper) theme and looks its best there, but it works with any theme.
 
 ![A captioned table, a figure with its caption, and a numbered research question box](assets/figures-light.png)
 
-## Why a separate plugin
+## Written for notes that AI drafts and people check
 
-An Obsidian theme is CSS only: it can style the page, but it cannot read the note. Knowing that a line starting with `Table:` is a caption, that `@tab:pilot` means the second table, or which reference `[3]` points to takes code. Saint Red Paper does the styling; SRP Citations marks what the theme styles.
+More and more research notes, reports, and plans are drafted by AI agents. The person reading them needs to see quickly what a note claims and what supports it. SRP Citations makes that structure visible: every citation leads to its source, and every table, figure, and hypothesis carries a number you can point to. The conventions are plain Markdown, so an agent can follow them from a few lines of instructions.
 
-The plugin is written for notes that AI agents draft and people check: every claim should be easy to trace, and every table, figure, and hypothesis should carry a number you can refer to.
+## Works with any theme
+
+With Saint Red Paper, the theme draws everything in its paper style and its Style Settings control the numbering. With any other theme, the plugin's own stylesheet takes over, using Obsidian's color variables, so captions, numbers, and references fit the theme you already use.
+
+![The same note in Obsidian's default theme: numbered hypothesis box, table caption, and cross-references](assets/any-theme.png)
 
 ## What it does
 
@@ -34,14 +40,15 @@ Only tables with a caption are numbered, as with LaTeX `\caption`; a note's open
 
 ## PDF export
 
-Turn on the Academic options in `Settings -> Style Settings -> Saint Red Paper` (numbering, paper title, and so on) and export with Obsidian's own **Export to PDF**.
+Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numbers in the PDF. With Saint Red Paper, turn on the Academic options in `Settings -> Style Settings -> Saint Red Paper` for numbered sections, a centered title with the note's date, and other paper options.
 
 ![Two exported PDF pages with a centered title and date, numbered sections, captions, and boxes](assets/pdf-export.png)
 
-## Requirements
+## Requirements and privacy
 
-- The [Saint Red Paper](https://github.com/saint0721/saint-red-paper) theme. The plugin only adds classes and numbers; the theme draws them. With another theme, citations and references still work but look plain.
-- Obsidian `1.4.0` or later. No network access, no telemetry, nothing stored outside your vault.
+- Obsidian `1.4.0` or later. It uses no desktop-only APIs, so it is not limited to desktop.
+- Any theme; [Saint Red Paper](https://github.com/saint0721/saint-red-paper) is recommended for the full paper look and its numbering and label options.
+- No network access, no telemetry, no settings or data stored anywhere. The only command that changes a note is **Renumber citations**, which you run yourself and can undo.
 
 ## Install
 

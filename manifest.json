@@ -1,9 +1,9 @@
 {
   "id": "srp-citations",
   "name": "SRP Citations",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "minAppVersion": "1.4.0",
-  "description": "Make citations clickable and number table and figure captions, boxes, and cross-references in notes written with the Saint Red Paper theme.",
+  "description": "Make citations clickable and number table and figure captions, boxes, and cross-references in your notes, in any theme.",
   "author": "saintkim",
   "isDesktopOnly": false,
   "authorUrl": "https://github.com/saint0721"

@@ -15,3 +15,127 @@
   padding: 0;
   font-size: var(--srp-measure-font, inherit);
 }
+
+/* ---------------------------------------------------------------------------
+ * Fallback look for any theme other than Saint Red Paper.
+ * Saint Red Paper draws all of this itself; the plugin sets body.srp-theme when it is active,
+ * so these rules only apply without it. Colors come from Obsidian's own variables.
+ * ------------------------------------------------------------------------ */
+
+body:not(.srp-theme) {
+  --srp-table-label: "Table";
+  --srp-figure-label: "Figure";
+}
+
+/* citations and cross-references */
+body:not(.srp-theme) .srp-cite,
+body:not(.srp-theme) .srp-xref {
+  color: var(--link-color);
+}
+
+body:not(.srp-theme) .srp-cite {
+  cursor: pointer;
+}
+
+body:not(.srp-theme) .srp-xref.is-unresolved {
+  color: var(--text-error);
+}
+
+/* table and figure captions (reading view) */
+body:not(.srp-theme) :is(p.srp-table-caption, p.srp-figure-caption) {
+  margin: 1em 0 0.4em;
+  text-align: center;
+  font-size: var(--font-smaller);
+  font-weight: var(--font-semibold);
+}
+
+body:not(.srp-theme) p.srp-figure-caption.is-below {
+  margin: 0.4em 0 1em;
+}
+
+body:not(.srp-theme) p.srp-table-caption[data-srp-number]::before {
+  content: var(--srp-table-label) " " attr(data-srp-number) ". ";
+}
+
+body:not(.srp-theme) p.srp-figure-caption[data-srp-number]::before {
+  content: var(--srp-figure-label) " " attr(data-srp-number) ". ";
+}
+
+body:not(.srp-theme) .internal-embed.image-embed[data-srp-caption]::after {
+  content: attr(data-srp-caption);
+  display: block;
+  margin-top: 0.4em;
+  text-align: center;
+  font-size: var(--font-smaller);
+  color: var(--text-muted);
+}
+
+body:not(.srp-theme) .internal-embed.image-embed[data-srp-caption][data-srp-number]::after {
+  content: var(--srp-figure-label) " " attr(data-srp-number) ". " attr(data-srp-caption);
+}
+
+/* a captioned table sits centered under its caption */
+body:not(.srp-theme) .markdown-rendered div:has(> p.srp-table-caption) + div table {
+  margin-inline: auto;
+}
+
+/* a table that only holds an image is a figure: centered, no rules */
+body:not(.srp-theme) :is(.markdown-rendered, .cm-table-widget) table:has(.internal-embed.image-embed) {
+  margin-inline: auto;
+  border: 0;
+}
+
+body:not(.srp-theme) :is(.markdown-rendered, .cm-table-widget) table:has(.internal-embed.image-embed) :is(th, td, tr, thead) {
+  border: 0;
+  background: none;
+}
+
+/* Live Preview caption lines */
+body:not(.srp-theme) .cm-line.srp-table-caption-line {
+  text-align: center;
+  font-size: var(--font-smaller);
+  font-weight: var(--font-semibold);
+}
+
+/* box numbers: Hypothesis 1., Definition 1., Research Question 1. */
+body:not(.srp-theme) .callout[data-callout="definition"] { --srp-env-label: "Definition"; }
+body:not(.srp-theme) .callout[data-callout="hypothesis"] { --srp-env-label: "Hypothesis"; }
+body:not(.srp-theme) .callout[data-callout="rq"] { --srp-env-label: "Research Question"; }
+
+body:not(.srp-theme) .callout:is([data-callout="definition"], [data-callout="hypothesis"], [data-callout="rq"]) .callout-title-inner[data-srp-number]::before {
+  content: var(--srp-env-label) " " attr(data-srp-number) ". ";
+}
+
+/* reference list: one entry per line with a hanging indent */
+body:not(.srp-theme) p.srp-ref-entry,
+body:not(.srp-theme) .cm-line.srp-ref-line {
+  padding-left: 2em;
+  text-indent: -2em;
+}
+
+body:not(.srp-theme) p.srp-ref-entry {
+  margin: 0 0 0.35em;
+}
+
+/* PDF export renders the note in one block without line numbers, so captions are counted with CSS there */
+@media print {
+  body:not(.srp-theme) .markdown-preview-view {
+    counter-reset: srp-table srp-figure;
+  }
+
+  body:not(.srp-theme) .markdown-preview-view p.srp-table-caption {
+    counter-increment: srp-table;
+  }
+
+  body:not(.srp-theme) .markdown-preview-view p.srp-table-caption::before {
+    content: var(--srp-table-label) " " counter(srp-table) ". ";
+  }
+
+  body:not(.srp-theme) .markdown-preview-view p.srp-figure-caption {
+    counter-increment: srp-figure;
+  }
+
+  body:not(.srp-theme) .markdown-preview-view p.srp-figure-caption::before {
+    content: var(--srp-figure-label) " " counter(srp-figure) ". ";
+  }
+}
