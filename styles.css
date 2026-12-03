@@ -147,3 +147,6 @@ body:not(.srp-theme) p.srp-ref-entry {
     content: var(--srp-figure-label) " " counter(srp-figure) ". ";
   }
 }
+
+/* Zotero picker: the line under each title */
+.srp-zotero-meta { display: block; color: var(--text-muted); }

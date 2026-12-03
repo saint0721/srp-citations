@@ -1,4 +1,4 @@
-const { Plugin, MarkdownView, MarkdownRenderer, Component, Notice, setTooltip } = require('obsidian');
+const { Plugin, MarkdownView, MarkdownRenderer, Component, Notice, setTooltip, SuggestModal, PluginSettingTab, Setting, requestUrl, normalizePath } = require('obsidian');
 const { ViewPlugin, Decoration, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder } = require('@codemirror/state');
 
@@ -337,6 +337,67 @@ function livePreviewExtension(plugin) {
   }, { decorations: (v) => v.decorations });
 }
 
+// ---------- Zotero: library items, reference entries, and inserting a citation ----------
+// Items come from the Zotero app on this computer (its local API, http://127.0.0.1:23119, enabled in Zotero under
+// Settings > Advanced > "Allow other applications on this computer to communicate with Zotero") or from a CSL JSON
+// file in the vault (Zotero: File > Export Library > CSL JSON). Both become { key, type, title, creators, venue, year, doi, url }.
+const ZOTERO_API = 'http://127.0.0.1:23119/api/users/0';
+
+function fromZoteroApi(x) {
+  const d = x.data || x;
+  return { key: d.key, type: d.itemType, title: d.title || '', creators: (d.creators || []).filter((c) => !c.creatorType || c.creatorType === 'author' || c.creatorType === 'editor').map((c) => ({ family: c.lastName || c.name || '', given: c.firstName || '' })),
+    venue: d.publicationTitle || d.proceedingsTitle || d.bookTitle || d.conferenceName || d.repository || d.websiteTitle || d.publisher || d.institution || d.university || '', year: (/\d{4}/.exec(d.date || '') || [''])[0], doi: d.DOI || '', url: d.url || '' };
+}
+function fromCsl(x) {
+  const year = x.issued && x.issued['date-parts'] && x.issued['date-parts'][0] ? String(x.issued['date-parts'][0][0] || '') : ((/\d{4}/.exec((x.issued && x.issued.raw) || '') || [''])[0]);
+  return { key: x.id || x['citation-key'] || x.title, type: x.type, title: x.title || '', creators: (x.author || x.editor || []).map((c) => ({ family: c.family || c.literal || '', given: c.given || '' })),
+    venue: x['container-title'] || x['collection-title'] || x.publisher || '', year, doi: x.DOI || '', url: x.URL || '' };
+}
+// "A. Author, B. Author, and C. Author" (up to three, then "et al."); Hangul names as written
+function formatAuthors(cs) {
+  const one = (c) => { const f = c.family.trim(), g = c.given.trim(); if (!g) return f; if (/[가-힣]/.test(f + g)) return f + g; return g.split(/[\s-]+/).filter(Boolean).map((w) => w[0].toUpperCase() + '.').join(' ') + ' ' + f; };
+  const names = cs.map(one).filter(Boolean);
+  if (!names.length) return '';
+  if (names.length > 3) return names[0] + ' et al.';
+  return names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} and ${names[1]}` : `${names[0]}, ${names[1]}, and ${names[2]}`;
+}
+// one reference line, in the vault's convention: `\[n\] Author, title, venue, year.`; a web page is a link on its text
+function formatEntry(n, it) {
+  const body = [formatAuthors(it.creators), it.title, it.venue, it.year].filter(Boolean).join(', ');
+  const web = /^(webpage|blogPost|forumPost|post-weblog)$/.test(it.type) || (!it.venue && !it.doi && it.url);
+  const link = it.doi ? `https://doi.org/${it.doi}` : it.url;
+  return web && link ? `\\[${n}\\] [${body}](${link}).` : `\\[${n}\\] ${body}.`;
+}
+const normTitle = (t) => (t || '').toLowerCase().replace(/[^a-z0-9가-힣]/g, '');
+
+class ZoteroSuggest extends SuggestModal {
+  constructor(app, items, onPick) { super(app); this.items = items; this.onPick = onPick; this.setPlaceholder('Zotero: 제목, 저자, 연도로 찾기'); }
+  getSuggestions(q) {
+    const ws = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return this.items.filter((it) => { const h = `${it.title} ${it.creators.map((c) => c.family + ' ' + c.given).join(' ')} ${it.year} ${it.venue}`.toLowerCase(); return ws.every((w) => h.includes(w)); }).slice(0, 80);
+  }
+  renderSuggestion(it, el) {
+    el.createDiv({ text: it.title || '(제목 없음)' });
+    el.createEl('small', { text: [formatAuthors(it.creators), it.venue, it.year].filter(Boolean).join(' · '), cls: 'srp-zotero-meta' });
+  }
+  onChooseSuggestion(it) { this.onPick(it); }
+}
+
+class SrpSettings extends PluginSettingTab {
+  constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
+  display() {
+    const el = this.containerEl; el.empty();
+    new Setting(el).setName('Zotero library').setHeading();
+    new Setting(el).setName('Source')
+      .setDesc('Zotero app: the local API of Zotero on this computer (turn on "Allow other applications on this computer to communicate with Zotero" in Zotero\'s advanced settings). CSL JSON file: a library export in the vault.')
+      .addDropdown((d) => d.addOption('app', 'Zotero app').addOption('file', 'CSL JSON file').setValue(this.plugin.settings.zoteroSource).onChange(async (v) => { this.plugin.settings.zoteroSource = v; await this.plugin.saveSettings(); }));
+    new Setting(el).setName('CSL JSON file').setDesc('Vault path of the export, used when the source is a file and as a fallback when Zotero is not running.')
+      .addText((t) => t.setPlaceholder('References/library.json').setValue(this.plugin.settings.cslPath).onChange(async (v) => { this.plugin.settings.cslPath = v.trim(); await this.plugin.saveSettings(); }));
+    new Setting(el).setName('New reference section heading').setDesc('Used when a note has no reference section yet.')
+      .addText((t) => t.setValue(this.plugin.settings.refHeading).onChange(async (v) => { this.plugin.settings.refHeading = v.trim() || 'References'; await this.plugin.saveSettings(); }));
+  }
+}
+
 // ---------- plugin ----------
 
 module.exports = class SrpCitations extends Plugin {
@@ -382,6 +443,9 @@ module.exports = class SrpCitations extends Plugin {
     this.pageItem.addClass('srp-page-estimate');
     this.pageItem.onClickEvent(() => this.updatePages(true));
     this.addCommand({ id: 'estimate-pdf-pages', name: 'Estimate PDF pages', callback: () => this.updatePages(true) });
+    this.addCommand({ id: 'insert-zotero-citation', name: 'Insert citation from Zotero', editorCallback: (editor, view) => this.insertFromZotero(editor, view) });
+    this.settings = Object.assign({ zoteroSource: 'app', cslPath: '', refHeading: 'References' }, (await this.loadData()) || {});
+    this.addSettingTab(new SrpSettings(this.app, this));
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.schedulePages(300)));
     this.registerEvent(this.app.vault.on('modify', (f) => {
       const v = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -393,6 +457,68 @@ module.exports = class SrpCitations extends Plugin {
   onunload() {
     clearTimeout(this.pageTimer);
     document.body.classList.remove('srp-citations-on', 'srp-theme');
+  }
+
+  async saveSettings() { await this.saveData(this.settings); }
+
+  // the library, cached for five minutes: the Zotero app when it answers (or when chosen), else the CSL JSON file
+  async zoteroItems() {
+    if (this.zCache && Date.now() - this.zCache.t < 300000) return this.zCache.items;
+    let items = null, why = '';
+    if (this.settings.zoteroSource === 'app') {
+      try {
+        items = [];
+        for (let start = 0; start < 20000; start += 100) {
+          const r = await requestUrl({ url: `${ZOTERO_API}/items/top?format=json&limit=100&start=${start}`, throw: false });
+          if (r.status !== 200) { if (!start) throw new Error('status ' + r.status); break; }
+          const page = r.json; if (!Array.isArray(page) || !page.length) break;
+          items.push(...page.map(fromZoteroApi).filter((it) => it.title && !/^(attachment|note|annotation)$/.test(it.type)));
+          if (page.length < 100) break;
+        }
+      } catch (e) { items = null; why = 'Zotero가 켜져 있지 않거나, Zotero 고급 설정에서 다른 앱과의 통신이 꺼져 있음'; }
+    }
+    if (!items && this.settings.cslPath) {
+      try { const raw = await this.app.vault.adapter.read(normalizePath(this.settings.cslPath)); const j = JSON.parse(raw); items = (Array.isArray(j) ? j : j.items || []).map(fromCsl).filter((it) => it.title); }
+      catch (e) { why = (why ? why + '; ' : '') + 'CSL JSON 파일을 읽지 못함: ' + this.settings.cslPath; }
+    }
+    if (!items) { new Notice('Zotero 문헌을 가져오지 못함' + (why ? ': ' + why : '') + '. SRP Citations 설정을 확인.', 8000); return null; }
+    this.zCache = { t: Date.now(), items };
+    return items;
+  }
+
+  // Pick an item; cite it with its existing number if the note's reference list already has it, else append a new
+  // entry (`\[n\] Author, title, venue, year.`) under the reference heading (made, with `---` above, if missing).
+  async insertFromZotero(editor, view) {
+    const items = await this.zoteroItems(); if (!items) return;
+    new ZoteroSuggest(this.app, items, (it) => this.citeItem(editor, it)).open();
+  }
+  citeItem(editor, it) {
+    {
+      const lines = editor.getValue().split('\n');
+      let head = -1; lines.forEach((l, i) => { if (REF_HEADING.test(l)) head = i; });
+      const entries = [];
+      if (head >= 0) for (let i = head + 1; i < lines.length; i++) { if (/^#{1,6}\s/.test(lines[i])) break; const m = REF_LINE.exec(lines[i]); if (m) entries.push({ line: i, n: Number(m[3]), text: m[6] }); }
+      const title = normTitle(it.title), doi = (it.doi || '').toLowerCase();
+      const old = entries.find((e) => (doi && e.text.toLowerCase().includes(doi)) || (title.length > 8 && normTitle(e.text).includes(title)));
+      const n = old ? old.n : entries.reduce((m, e) => Math.max(m, e.n), 0) + 1;
+      const cur = editor.getCursor();
+      editor.replaceSelection(`[${n}]`);
+      if (!old) {
+        const entry = formatEntry(n, it);
+        const L = editor.getValue().split('\n');
+        let h = -1; L.forEach((l, i) => { if (REF_HEADING.test(l)) h = i; });
+        if (h >= 0) {
+          let end = h; for (let i = h + 1; i < L.length; i++) { if (/^#{1,6}\s/.test(L[i])) break; if (L[i].trim()) end = i; }
+          editor.replaceRange('\n' + entry, { line: end, ch: L[end].length });
+        } else {
+          const last = L.length - 1;
+          editor.replaceRange(`${L[last].trim() ? '\n' : ''}\n---\n\n## ${this.settings.refHeading}\n${entry}\n`, { line: last, ch: L[last].length });
+        }
+        new Notice(`[${n}] 새 참고문헌 항목을 추가함`);
+      } else new Notice(`[${n}] 이미 참고문헌에 있는 문헌`);
+      editor.setCursor({ line: cur.line, ch: cur.ch + String(n).length + 2 });
+      return n;
+    }
   }
 
   // The note's `# Title` (its first heading) carries the date from the properties (updated, else date, else created);

@@ -38,6 +38,15 @@ Only tables with a caption are numbered, as with LaTeX `\caption`; a note's open
 - **Renumber citations by first appearance**: renumbers `[n]` in the text by first appearance and reorders the reference list to match; uncited entries move to the end, and numbers that are not in the list are left alone.
 - **Estimate PDF pages**: the status bar shows `PDF ≈ n p`, the estimated page count without the reference list, using your PDF export page size and scale. Click it to recount. It runs a little low, because page breaks before headings and tables are not counted.
 
+## Citing from Zotero
+
+Command **Insert citation from Zotero**: search your library by title, author, or year and pick an item. If the note's reference list already has it (same DOI or title), its number is inserted; otherwise the next number is inserted and a new entry is added at the end of the reference list, written `\[n\] Author, title, venue, year.` (a web page as a link on that text). A note without a reference section gets one, with `---` above it.
+
+Where the items come from (Settings → SRP Citations):
+
+- **Zotero app** (default): the Zotero app on this computer, through its local API. In Zotero, turn on *Settings → Advanced → Allow other applications on this computer to communicate with Zotero*, and keep Zotero open.
+- **CSL JSON file**: a library export in your vault (Zotero: *File → Export Library… → CSL JSON*). Also used when Zotero is not running. Works on mobile.
+
 ## PDF export
 
 Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numbers in the PDF. With Saint Red Paper, turn on the Academic options in `Settings -> Style Settings -> Saint Red Paper` for numbered sections, a centered title with the note's date, and other paper options.
@@ -48,7 +57,8 @@ Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numb
 
 - Obsidian `1.4.0` or later. It uses no desktop-only APIs, so it is not limited to desktop.
 - Any theme; [Saint Red Paper](https://github.com/saint0721/saint-red-paper) is recommended for the full paper look and its numbering and label options.
-- No network access, no telemetry, no settings or data stored anywhere. The only command that changes a note is **Renumber citations**, which you run yourself and can undo.
+- Network: only when you insert a citation with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
+- Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo.
 
 ## Install
 
