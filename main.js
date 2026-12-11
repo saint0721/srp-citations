@@ -657,30 +657,37 @@ const IMG_FILE = /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf)$/i;
 const TEX_HEADINGS = ['section', 'section', 'subsection', 'subsubsection', 'paragraph', 'paragraph'];
 const TEX_ENVS = { definition: 'definition', hypothesis: 'hypothesis', rq: 'researchq' };  // \rq is a LaTeX quote command
 
-// [1, 3–5] → the BibTeX keys of 1, 3, 4, 5 (r1 … when no key is known)
-function citeKeys(inner, st) {
-  const key = (n) => (st && st.keys && st.keys.get(n)) || `r${n}`;
+function citeNums(inner) {
   const out = [];
   for (const part of inner.split(',')) {
     const r = part.trim().split(/\s*[\u2013-]\s*/).map(Number);
-    if (r.length === 2 && r[0] <= r[1]) for (let k = r[0]; k <= r[1]; k++) out.push(key(k));
-    else out.push(key(r[0]));
+    if (r.length === 2 && r[0] <= r[1]) for (let k = r[0]; k <= r[1]; k++) out.push(k);
+    else out.push(r[0]);
   }
-  return out.join(',');
+  return out;
 }
+// [1, 3–5] → the BibTeX keys of 1, 3, 4, 5 (r1 … when no key is known)
+function citeKeys(inner, st) {
+  return citeNums(inner).map((n) => (st && st.keys && st.keys.get(n)) || `r${n}`).join(',');
+}
+
+// Math as LaTeX reads it: `\*` (a Markdown-escaped asterisk, which MathJax shows as *) is LaTeX's discretionary
+// times and breaks after ^ or _.
+function texMath(tex) { return tex.replace(/\\\*/g, '*'); }
 
 // Inline Markdown → LaTeX. Text between the recognised pieces is escaped; math is kept as written.
 function texInline(s, st) {
   const rules = [
     [/`([^`]+)`/, (m) => `\\texttt{${texEscape(m[1])}}`],
-    [/\$\$([\s\S]+?)\$\$/, (m) => `\\[${m[1]}\\]`],
-    [/\$(?!\s)((?:\\.|[^$\\])+?)\$/, (m) => `$${m[1]}$`],
+    [/\$\$([\s\S]+?)\$\$/, (m) => `\\[${texMath(m[1])}\\]`],
+    [/\$(?!\s)((?:\\.|[^$\\])+?)\$/, (m) => `$${texMath(m[1])}$`],
     [/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/, () => ''],
     [/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/, (m) => texEscape((m[2] || m[1]).trim())],
     [/!\[[^\]]*\]\([^)]*\)/, () => ''],
     [/\[([^\]]+)\]\((https?:[^)\s]+)\)/, (m) => `\\href{${m[2].replace(/[%#]/g, '\\$&')}}{${texInline(m[1], st)}}`],
     [/\[\^([^\]]+)\]/, (m) => (st.footnotes.has(m[1]) ? `\\footnote{${texInline(st.footnotes.get(m[1]), st)}}` : '')],
-    [/\\?\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\\?\]/, (m) => `\\cite{${citeKeys(m[1], st)}}`],
+    // only numbers the note's reference list has; `[29]` naming another document's reference stays text
+    [/\\?\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\\?\]/, (m) => (!st.refNums || citeNums(m[1]).every((n) => st.refNums.has(n)) ? `\\cite{${citeKeys(m[1], st)}}` : texEscape(m[0].replace(/\\/g, '')))],
     [/@((?:tab|fig|box|def|hyp|rq|eq):[\w\-.ㄱ-힝]+)/, (m) => {
       const raw = m[1];
       for (let n = raw.length; n > 0; n--) {
@@ -724,7 +731,14 @@ function texTable(rows, st, cap) {
   const head = sepAt > 0 ? rows.slice(0, sepAt) : [];
   const body = rows.filter((r, k) => k !== sepAt && !head.includes(r));
   const row = (r) => r.map((c) => texInline(c, st)).join(' & ') + ' \\\\';
-  const tab = [`\\begin{tabular}{${align.join('')}}`, '\\toprule', ...head.map(row), ...(head.length ? ['\\midrule'] : []), ...body.map(row), '\\bottomrule', '\\end{tabular}'];
+  // Columns of running text wrap (tabularx X) so a wide table stays inside the page; short columns keep l/c/r.
+  // printed width in Latin letters: a Hangul or CJK letter is about two
+  const plain = (c) => { const t = c.replace(/\$[^$]*\$|!?\[\[[^\]]*\]\]|[*_`\\]/g, ' ').trim(); return t.length + (t.match(/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af]/g) || []).length; };
+  const width = align.map((_, k) => Math.max(0, ...rows.filter((r, j) => j !== sepAt).map((r) => plain(r[k] || ''))));
+  const wide = width.reduce((a, b) => a + b, 0) + 3 * align.length > 75;
+  const spec = wide ? align.map((a, k) => (width[k] > 14 || width[k] === Math.max(...width) ? '>{\\raggedright\\arraybackslash}X' : a)).join('') : align.join('');
+  const env = wide ? ['\\begin{tabularx}{\\linewidth}{' + spec + '}', '\\end{tabularx}'] : [`\\begin{tabular}{${spec}}`, '\\end{tabular}'];
+  const tab = [env[0], '\\toprule', ...head.map(row), ...(head.length ? ['\\midrule'] : []), ...body.map(row), '\\bottomrule', env[1]];
   if (!cap) return ['\\begin{center}', ...tab, '\\end{center}'].join('\n');
   return ['\\begin{table}[htbp]', '\\centering', `\\caption{${texInline(cap.text, st)}}${cap.id ? `\\label{${cap.id}}` : ''}`, ...tab, '\\end{table}'].join('\n');
 }
@@ -805,6 +819,7 @@ function texBlocks(lines, st) {
       let body = tex.join('\n');
       const m = EQ_TAG.exec(body);
       body = body.replace(/%[^\n]*\{#eq:[^}]*\}[^\n]*/g, '').replace(EQ_TAG, '').trim();
+      body = texMath(body);
       out.push(m ? `\\begin{equation}\\label{${m[1]}}\n${body}\n\\end{equation}` : `\\[\n${body}\n\\]`);
       continue;
     }
@@ -893,7 +908,7 @@ function toLatex(text, opts) {
   let title = opts.title || '';
   const first = lines.findIndex((l) => /^#{1,6}\s/.test(l));
   if (first >= 0 && /^#\s/.test(lines[first])) { title = lines[first].replace(/^#\s+/, '').trim(); lines.splice(first, 1); }
-  const st = { ids: labels.ids, footnotes, keys: opts.keys || null };
+  const st = { ids: labels.ids, footnotes, keys: opts.keys || null, refNums: new Set(referenceEntries(lines.join('\n')).map((r) => r.n)) };
   const body = texBlocks(lines, st).replace(/\n{3,}/g, '\n\n').trim();
   if (!opts.standalone) return body + '\n';
   const korean = /[가-힣]/.test(text);
@@ -906,7 +921,7 @@ function toLatex(text, opts) {
     '\\documentclass[11pt]{article}',
     ...(korean ? ['\\usepackage{kotex}'] : []),
     '\\usepackage{amsmath,amssymb,amsthm}',
-    '\\usepackage{booktabs,graphicx}',
+    '\\usepackage{booktabs,graphicx,tabularx,array}',
     '\\usepackage[hidelinks]{hyperref}',
     '\\usepackage[nameinlink]{cleveref}',
     '\\theoremstyle{definition}',

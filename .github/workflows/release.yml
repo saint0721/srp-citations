@@ -1,5 +1,5 @@
 # Push an annotated tag equal to manifest.json's version (for example `git tag -a 1.2.0 -m "notes"`):
-# this checks the version, attests where main.js, styles.css, and manifest.json came from,
+# this checks the version, runs tests/run.js, attests where main.js, styles.css, and manifest.json came from,
 # and publishes the GitHub release with the tag message as its notes.
 name: Release
 
@@ -23,6 +23,9 @@ jobs:
           v=$(node -p "require('./manifest.json').version")
           [ "$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != manifest $v"; exit 1; }
           node --check main.js
+
+      - name: Unit checks
+        run: node tests/run.js
 
       - name: Attest release assets
         uses: actions/attest-build-provenance@v2
