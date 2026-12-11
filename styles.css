@@ -34,6 +34,14 @@
   color: var(--text-normal);
 }
 
+/* "Check references" result window */
+.srp-refcheck-summary { color: var(--text-muted); }
+.srp-refcheck-desc { margin-top: -0.4em; color: var(--text-muted); font-size: var(--font-smaller); }
+.srp-refcheck-row { display: flex; gap: 0.6em; padding: 0.35em 0.4em; border-radius: var(--radius-s); cursor: pointer; }
+.srp-refcheck-row:hover { background: var(--background-modifier-hover); }
+.srp-refcheck-num { flex: none; color: var(--text-accent); font-variant-numeric: tabular-nums; }
+.srp-refcheck-note { color: var(--text-error); font-size: var(--font-smaller); }
+
 /* ---------------------------------------------------------------------------
  * Fallback look for any theme other than Saint Red Paper.
  * Saint Red Paper draws all of this itself; the plugin sets body.srp-theme when it is active,

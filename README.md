@@ -67,6 +67,15 @@ What becomes what: `[n]` → `\cite{key}` with BibTeX keys (below); captioned ta
 - **Copy BibTeX entries missing from the .bib**: the entries from 2 and 3, to append to your `.bib`.
 - The LaTeX document carries every entry it needs in `filecontents` and ends with `\bibliography`, so the one file compiles on its own (`latexmk -xelatex`); the body leaves the list to your paper's `\bibliography`.
 
+## Checking references
+
+Command **Check references against the library**: every `\[n\]` entry is looked up in your paper's `.bib` (the same BibTeX file setting or `bibliography` property as above) and in your Zotero library (the app or the CSL JSON file), by DOI or title. A window lists:
+
+- **Not in the library**: in neither, so check that the work exists and the details are right. This is the first thing to look at in a note an AI drafted.
+- **Check**: found, but the year or the first author differs from the library.
+
+Click an entry to jump to its line. Nothing in the note changes.
+
 ## Citing from Zotero
 
 Command **Insert citation from Zotero**: search your library by title, author, or year and pick an item. If the note's reference list already has it (same DOI or title), its number is inserted; otherwise the next number is inserted and a new entry is added at the end of the reference list, written `\[n\] Author, title, venue, year.` (a web page as a link on that text). A note without a reference section gets one, with `---` above it.
@@ -86,8 +95,8 @@ Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numb
 
 - Obsidian `1.4.0` or later. It uses no desktop-only APIs, so it is not limited to desktop.
 - Any theme; [Saint Red Paper](https://github.com/saint0721/saint-red-paper) is recommended for the full paper look and its numbering and label options.
-- Network: only when you insert a citation, or copy a note as LaTeX or BibTeX, with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
-- Files outside the vault: only the `.bib` you name in the settings or a note's `bibliography` property, read when you run a LaTeX or BibTeX command (desktop app).
+- Network: only when you insert a citation, check references, or copy a note as LaTeX or BibTeX, with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
+- Files outside the vault: only the `.bib` you name in the settings or a note's `bibliography` property, read when you run the reference check or a LaTeX or BibTeX command (desktop app).
 - Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo. The LaTeX and BibTeX commands only write to the clipboard; they read the `.bib` you point them to.
 
 ## Install

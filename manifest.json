@@ -1,9 +1,9 @@
 {
   "id": "srp-citations",
   "name": "SRP Citations",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "minAppVersion": "1.4.0",
-  "description": "Make citations clickable and number table and figure captions, boxes, equations, and cross-references, and copy notes as LaTeX with BibTeX keys, in any theme.",
+  "description": "Make citations clickable, check references against your library, number captions, boxes, equations, and cross-references, and copy notes as LaTeX with BibTeX keys, in any theme.",
   "author": "saintkim",
   "isDesktopOnly": false,
   "authorUrl": "https://github.com/saint0721"

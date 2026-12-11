@@ -1,4 +1,4 @@
-const { Plugin, MarkdownView, MarkdownRenderer, Component, Notice, setTooltip, SuggestModal, PluginSettingTab, Setting, requestUrl, normalizePath } = require('obsidian');
+const { Plugin, MarkdownView, MarkdownRenderer, Component, Notice, setTooltip, SuggestModal, Modal, PluginSettingTab, Setting, requestUrl, normalizePath } = require('obsidian');
 const { ViewPlugin, Decoration, WidgetType } = require('@codemirror/view');
 const { RangeSetBuilder } = require('@codemirror/state');
 
@@ -452,6 +452,36 @@ class ZoteroSuggest extends SuggestModal {
   onChooseSuggestion(it) { this.onPick(it); }
 }
 
+// The result of "Check references": what is missing from the library first, then what differs; a click jumps to the line
+class RefCheckModal extends Modal {
+  constructor(app, results, source, onPick) { super(app); this.results = results; this.source = source; this.onPick = onPick; }
+  onOpen() {
+    const el = this.contentEl;
+    el.addClass('srp-refcheck');
+    const count = (s) => this.results.filter((r) => r.status === s).length;
+    this.titleEl.setText('참고문헌 확인');
+    el.createEl('p', { cls: 'srp-refcheck-summary', text: `${this.results.length}개 중 찾음 ${count('ok')} · 확인 필요 ${count('differs')} · 라이브러리에 없음 ${count('missing')}  (대조: ${this.source})` });
+    const group = (status, title, desc) => {
+      const rows = this.results.filter((r) => r.status === status);
+      if (!rows.length) return;
+      el.createEl('h4', { text: `${title} ${rows.length}` });
+      el.createEl('p', { cls: 'srp-refcheck-desc', text: desc });
+      for (const r of rows) {
+        const row = el.createDiv({ cls: 'srp-refcheck-row' });
+        row.createSpan({ cls: 'srp-refcheck-num', text: `[${r.n}]` });
+        const body = row.createDiv({ cls: 'srp-refcheck-body' });
+        body.createDiv({ text: r.text.length > 160 ? r.text.slice(0, 160) + '…' : r.text });
+        if (r.notes.length) body.createDiv({ cls: 'srp-refcheck-note', text: `${r.where}: ${r.notes.join(' · ')}` });
+        row.addEventListener('click', () => { this.close(); this.onPick(r.line); });
+      }
+    };
+    group('missing', '라이브러리에 없음', '.bib에도 Zotero에도 없는 문헌: 실제로 있는 문헌인지, 서지가 맞는지 확인.');
+    group('differs', '확인 필요', '같은 문헌을 찾았지만 연도나 첫 저자가 다름.');
+    if (!count('missing') && !count('differs')) el.createEl('p', { text: '모든 참고문헌을 라이브러리에서 찾았고, 연도와 첫 저자도 맞음.' });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
 class SrpSettings extends PluginSettingTab {
   constructor(app, plugin) { super(app, plugin); this.plugin = plugin; }
   display() {
@@ -496,7 +526,9 @@ function parseBib(text) {
     if (/^(comment|string|preamble)$/i.test(m[1])) continue;
     const next = text.indexOf('\n@', m.index + 1);
     const body = text.slice(m.index + m[0].length, next < 0 ? text.length : next);
-    out.push({ raw: text.slice(m.index, next < 0 ? text.length : next).trim(), key: m[2], title: bibField(body, 'title').replace(/\\["'`^~=.]|[{}]/g, ''), doi: bibField(body, 'doi').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '') });
+    const first = bibField(body, 'author').split(/\s+and\s+/i)[0].replace(/[{}]/g, '').trim();
+    out.push({ raw: text.slice(m.index, next < 0 ? text.length : next).trim(), key: m[2], year: (/\d{4}/.exec(bibField(body, 'year') || bibField(body, 'date')) || [''])[0],
+      family: first.includes(',') ? first.split(',')[0].trim() : first.split(/\s+/).pop() || '', title: bibField(body, 'title').replace(/\\["'`^~=.]|[{}]/g, ''), doi: bibField(body, 'doi').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '') });
   }
   return out;
 }
@@ -511,9 +543,30 @@ function referenceEntries(text) {
   for (let i = head + 1; i < lines.length; i++) {
     if (/^#{1,6}\s/.test(lines[i])) break;
     const m = REF_LINE.exec(lines[i]);
-    if (m) out.push({ n: Number(m[3]), text: m[6] });
+    if (m) out.push({ n: Number(m[3]), text: m[6], line: i });
   }
   return out;
+}
+
+// Does each reference exist in the paper's .bib or the Zotero library, and do its year and first author agree?
+// → [{ n, line, text, status: 'ok' | 'differs' | 'missing', where: '.bib' | 'Zotero' | '', notes: [...] }]
+function checkReferences(refs, bib, items) {
+  const yearOf = (t) => { const ys = (t.match(/\b(19|20)\d{2}\b/g) || []); return ys.length ? ys[ys.length - 1] : ''; };
+  const has = (text, family) => {
+    const f = (family || '').trim();
+    if (!f) return true;
+    return /[가-힣]/.test(f) ? text.includes(f) : ascii(text).includes(ascii(f));
+  };
+  return refs.map((ref) => {
+    const b = bib && bib.length ? matchRef(ref, bib, (x) => x.title, (x) => x.doi) : null;
+    const it = b ? null : items && items.length ? matchRef(ref, items, (x) => x.title, (x) => x.doi) : null;
+    if (!b && !it) return { n: ref.n, line: ref.line, text: ref.text, status: 'missing', where: '', notes: [] };
+    const year = b ? b.year : it.year, family = b ? b.family : (it.creators[0] || {}).family;
+    const notes = [], y = yearOf(ref.text);
+    if (year && y && year !== y) notes.push(`연도 ${y} → 라이브러리 ${year}`);
+    if (!has(ref.text, family)) notes.push(`첫 저자 ${family}가 글에 없음`);
+    return { n: ref.n, line: ref.line, text: ref.text, status: notes.length ? 'differs' : 'ok', where: b ? '.bib' : 'Zotero', notes };
+  });
 }
 
 const DOI_IN = /\b(10\.\d{4,9}\/[^\s,;)\]]+?)(?=[.,;)\]]?(?:\s|$))/i;
@@ -925,6 +978,7 @@ module.exports = class SrpCitations extends Plugin {
     this.addCommand({ id: 'estimate-pdf-pages', name: 'Estimate PDF pages', callback: () => this.updatePages(true) });
     this.addCommand({ id: 'copy-latex', name: 'Copy note as LaTeX', checkCallback: (checking) => this.copyLatex(false, checking) });
     this.addCommand({ id: 'copy-latex-document', name: 'Copy note as a LaTeX document', checkCallback: (checking) => this.copyLatex(true, checking) });
+    this.addCommand({ id: 'check-references', name: 'Check references against the library', checkCallback: (checking) => this.checkRefs(checking) });
     this.addCommand({ id: 'copy-bibtex', name: 'Copy BibTeX entries missing from the .bib', checkCallback: (checking) => this.copyBibtex(checking) });
     this.addCommand({ id: 'insert-zotero-citation', name: 'Insert citation from Zotero', editorCallback: (editor, view) => this.insertFromZotero(editor, view) });
     this.settings = Object.assign({ zoteroSource: 'app', cslPath: '', refHeading: 'References', bibPath: '' }, (await this.loadData()) || {});
@@ -1055,6 +1109,29 @@ module.exports = class SrpCitations extends Plugin {
       const missing = b ? new Set(b.resolved.filter((r) => r.entry).map((r) => r.key)).size : 0;
       new Notice((standalone ? 'LaTeX 문서를 클립보드에 복사함' : 'LaTeX 본문을 클립보드에 복사함') + (b ? `\n인용 키: ${b.summary}` + (!standalone && missing ? `\n.bib에 없는 ${missing}개는 명령 'Copy BibTeX entries missing from the .bib'로 복사` : '') : ''), 8000);
     })().catch((e) => { console.error('srp-citations: latex', e); new Notice('LaTeX 변환 실패: ' + e.message); });
+    return true;
+  }
+
+  // Each reference against the paper's .bib and the Zotero library (app or CSL JSON): missing ones, and ones whose
+  // year or first author differ. Meant for notes an AI drafted: a reference nobody has is the first thing to check.
+  checkRefs(checking) {
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view || !view.file) return false;
+    if (checking) return true;
+    (async () => {
+      const file = view.file, text = await this.app.vault.cachedRead(file);
+      const refs = referenceEntries(text);
+      if (!refs.length) { new Notice('참고문헌 목록이 없음'); return; }
+      const bib = await this.readBib(file);
+      const items = (await this.zoteroItems(true)) || [];
+      const source = [bib.entries.length ? `.bib ${bib.entries.length}개` : '', items.length ? `Zotero ${items.length}개` : ''].filter(Boolean).join(' · ');
+      if (!source) { new Notice('대조할 라이브러리가 없음: Zotero를 켜거나, 설정의 CSL JSON 파일이나 BibTeX 파일을 지정.', 8000); return; }
+      const results = checkReferences(refs, bib.entries, items);
+      new RefCheckModal(this.app, results, source, (line) => {
+        if (view.getMode() === 'preview') view.previewMode.applyScroll(line);
+        else { const pos = { line, ch: 0 }; view.editor.setCursor(pos); view.editor.scrollIntoView({ from: pos, to: pos }, true); }
+      }).open();
+    })().catch((e) => { console.error('srp-citations: check references', e); new Notice('참고문헌 확인 실패: ' + e.message); });
     return true;
   }
 
