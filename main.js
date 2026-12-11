@@ -1466,6 +1466,10 @@ module.exports = class SrpCitations extends Plugin {
   async updatePages(force) {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view || !view.file) { this.pageItem.setText(''); return; }
+    // Writing Tracker shows pages per section in its panel: the status bar count stays out of its way (the command
+    // still counts on request)
+    const wt = this.app.plugins && this.app.plugins.enabledPlugins && this.app.plugins.enabledPlugins.has('writing-tracker');
+    if (wt && !force) { this.pageItem.setText(''); return; }
     const file = view.file;
     let text = await this.app.vault.cachedRead(file);
     text = text.replace(/^---\n[\s\S]*?\n---\n?/, '');

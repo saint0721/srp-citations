@@ -37,7 +37,7 @@ Only tables with a caption are numbered, as with LaTeX `\caption`; a note's open
 ### Commands and status bar
 
 - **Renumber citations by first appearance**: renumbers `[n]` in the text by first appearance and reorders the reference list to match; uncited entries move to the end, and numbers that are not in the list are left alone.
-- **Estimate PDF pages**: the status bar shows `PDF ≈ n p`, the estimated page count without the reference list, using your PDF export page size and scale. Click it to recount. It runs a little low, because page breaks before headings and tables are not counted.
+- **Estimate PDF pages**: the status bar shows `PDF ≈ n p`, the estimated page count without the reference list, using your PDF export page size and scale. Click it to recount. It runs a little low, because page breaks before headings and tables are not counted. With Writing Tracker on, which shows pages per section in its panel, the status bar stays empty; the command still counts.
 
 ### Equations
 
