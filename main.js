@@ -67,11 +67,16 @@ function markEquations(el, ctx, labels) {
 // A table of more than LONG_TABLE rows (about a page) is marked, with its wrappers, so the theme lets it break across PDF pages: a
 // shorter table moves whole to the next page, but a long one would leave most of a page blank.
 const LONG_TABLE = 30;
+// A table of WIDE_TABLE columns or more is marked wide: in a two-column layout (the ieee format) it spans both columns
+const WIDE_TABLE = 4;
 function markLongTables(el) {
   const tables = el.matches && el.matches('table') ? [el] : Array.from(el.querySelectorAll('table'));
   for (const t of tables) {
-    const long = t.rows.length > LONG_TABLE;
-    for (const x of [t, t.closest('.table-wrapper'), t.closest('.el-table')]) if (x) x.classList.toggle('srp-long-table', long);
+    const long = t.rows.length > LONG_TABLE, wide = !!t.rows[0] && t.rows[0].cells.length >= WIDE_TABLE;
+    // also the block right around the table: in PDF export that is a plain div, and only a block that is a direct
+    // child of the two-column view can span its columns
+    const host = t.parentElement && !t.parentElement.matches('.markdown-preview-view, .markdown-preview-sizer, .markdown-rendered') ? t.parentElement : null;
+    for (const x of [t, t.closest('.table-wrapper'), t.closest('.el-table'), host]) if (x) { x.classList.toggle('srp-long-table', long); x.classList.toggle('srp-wide-table', wide); }
   }
 }
 
@@ -208,7 +213,8 @@ function collectLabels(text) {
       }
       // only a table with a caption is numbered (as with LaTeX \caption); the theme counts the same ones
       if (!cap) continue;
-      const entry = { line: i, number: tables.length + 1, chapter, inChapter: ++tabInCh, caption: cap };
+      const cols = line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).length;
+      const entry = { line: i, number: tables.length + 1, chapter, inChapter: ++tabInCh, caption: cap, cols };
       tables.push(entry);
       if (cap && cap.id) ids.set(cap.id, { kind: 'tab', number: entry.number, chapter, inChapter: entry.inChapter });
     }
@@ -1310,11 +1316,13 @@ module.exports = class SrpCitations extends Plugin {
       const host = p.parentElement;
       (host && host.children.length === 1 ? host : p).classList.add('srp-caption-block');
       p.textContent = text;
-      if (info) {
-        const t = labels.tables.find((x) => x.caption && x.caption.line >= info.lineStart && x.caption.line <= info.lineEnd);
-        if (t) p.setAttribute('data-srp-number', String(t.number));
-        if (t && labels.format) p.setAttribute('data-srp-label', numLabel('tab', t, labels.format));
-      }
+      // reading view: the table whose caption is in this section; PDF export (no section info): by the caption text
+      const t = info ? labels.tables.find((x) => x.caption && x.caption.line >= info.lineStart && x.caption.line <= info.lineEnd)
+        : labels.tables.find((x) => x.caption && x.caption.text === text);
+      if (t && info) p.setAttribute('data-srp-number', String(t.number));
+      if (t && info && labels.format) p.setAttribute('data-srp-label', numLabel('tab', t, labels.format));
+      // the caption of a wide table goes with it across both columns (ieee)
+      if (t && t.cols >= WIDE_TABLE) (host && host.children.length === 1 ? host : p).classList.add('srp-wide-caption'), p.classList.add('srp-wide-caption');
     }
   }
 

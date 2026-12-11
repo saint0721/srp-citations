@@ -57,6 +57,7 @@ const LI = T.collectLabels(fmtNote('ieee')), LT = T.collectLabels(fmtNote('thesi
 eq('ieee: Table I / III, Fig. 1', [T.xrefText('tab:a', LI), T.xrefText('tab:c', LI), T.xrefText('fig:f', LI)], ['Table I', 'Table III', 'Fig. 1']);
 eq('thesis: numbered per chapter', [T.xrefText('tab:a', LT), T.xrefText('tab:b', LT), T.xrefText('tab:c', LT), T.xrefText('fig:f', LT)], ['<Table 1-1>', '<Table 2-1>', '<Table 2-2>', '<Figure 2-1>']);
 eq('no format: Table 3', T.xrefText('tab:c', LD), 'Table 3');
+eq('table columns recorded (wide from 4)', T.collectLabels('Table: W\n\n| a | b | c | d |\n| - | - | - | - |\n| 1 | 2 | 3 | 4 |').tables[0].cols, 4);
 const ieeeDoc = T.toLatex(fmtNote('ieee'), { standalone: true });
 eq('ieee note: IEEEtran journal class, IEEE words', [ieeeDoc.includes('\\documentclass[journal]{IEEEtran}'), ieeeDoc.includes('\\crefname{figure}{Fig.}{Fig.}')], [true, true]);
 eq('other notes: article', T.toLatex(fmtNote('x'), { standalone: true }).includes('\\documentclass[11pt]{article}'), true);
