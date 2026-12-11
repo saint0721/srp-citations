@@ -26,7 +26,7 @@ function cssLabel(name, fallback) {
   const v = getComputedStyle(document.body).getPropertyValue(name).trim().replace(/^["']|["']$/g, '');
   return v || fallback;
 }
-// Headings written with their own number ("1. 바탕", "2.1 제목", "II. 개요") skip the theme's PDF heading number.
+// Headings written with their own number ("1. Background", "2.1 Title", "II. Overview") skip the theme's PDF heading number.
 function markNumberedHeadings(el) {
   const hs = el.matches && el.matches('h2, h3') ? [el] : Array.from(el.querySelectorAll('h2, h3'));
   for (const h of hs) if (/^\s*(\d+(\.\d+)*|[IVX]+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\.?\s/.test(h.textContent)) h.classList.add('srp-numbered-heading');
@@ -34,7 +34,7 @@ function markNumberedHeadings(el) {
 
 // Numbers follow the Saint Red Paper setting; with any other theme (no body.srp-theme) they are always shown.
 // A table whose cells hold image embeds is a figure laid out with a table; mark it for CSS (no :has needed).
-// Its caption below it (`그림:` / `Figure:` on the next lines) is marked too, so the table can sit on the caption.
+// Its caption below it (`Figure:` or its Korean word on the next lines) is marked too, so the table can sit on the caption.
 function markFigureTables(el, ctx, labels) {
   const info = ctx && ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
   const figTables = labels ? labels.figures.filter((f) => f.figTable) : [];
@@ -139,7 +139,7 @@ function collectLabels(text) {
     if (/^\s*\|/.test(line) && !/^\s*\|/.test(prev)) {
       let end = i;
       while (end + 1 < lines.length && /^\s*\|/.test(bare(end + 1))) end++;
-      // A table that holds images is a figure laid out with a table (centered): its caption is `그림: …`
+      // A table that holds images is a figure laid out with a table (centered): its caption is `Figure: …`
       // directly above or below it, styled like a table caption, and it is numbered with the figures.
       if (/!\[\[[^\]]+?\.(?:png|jpe?g|gif|svg|webp|avif|bmp)/i.test(lines.slice(i, end + 1).join('\n'))) {
         let cap = null;
@@ -217,7 +217,7 @@ function collectEquations(lines, ids) {
   }
   return eqs;
 }
-// `@hyp:main은`: ids may hold Hangul, so a particle glued to the reference is read as part of it.
+// `@hyp:main` + a Korean particle: ids may hold Hangul, so a particle glued to the reference is read as part of it.
 // Take the longest known id that the match starts with and leave the rest as plain text.
 function resolveXref(raw, labels) {
   for (let n = raw.length; n > 0; n--) {
@@ -440,13 +440,13 @@ function formatEntry(n, it) {
 const normTitle = (t) => (t || '').toLowerCase().replace(/[^a-z0-9가-힣]/g, '');
 
 class ZoteroSuggest extends SuggestModal {
-  constructor(app, items, onPick) { super(app); this.items = items; this.onPick = onPick; this.setPlaceholder('Zotero: 제목, 저자, 연도로 찾기'); }
+  constructor(app, items, onPick) { super(app); this.items = items; this.onPick = onPick; this.setPlaceholder('Zotero: search by title, author, or year'); }
   getSuggestions(q) {
     const ws = q.toLowerCase().split(/\s+/).filter(Boolean);
     return this.items.filter((it) => { const h = `${it.title} ${it.creators.map((c) => c.family + ' ' + c.given).join(' ')} ${it.year} ${it.venue}`.toLowerCase(); return ws.every((w) => h.includes(w)); }).slice(0, 80);
   }
   renderSuggestion(it, el) {
-    el.createDiv({ text: it.title || '(제목 없음)' });
+    el.createDiv({ text: it.title || '(untitled)' });
     el.createEl('small', { text: [formatAuthors(it.creators), it.venue, it.year].filter(Boolean).join(' · '), cls: 'srp-zotero-meta' });
   }
   onChooseSuggestion(it) { this.onPick(it); }
@@ -459,8 +459,8 @@ class RefCheckModal extends Modal {
     const el = this.contentEl;
     el.addClass('srp-refcheck');
     const count = (s) => this.results.filter((r) => r.status === s).length;
-    this.titleEl.setText('참고문헌 확인');
-    el.createEl('p', { cls: 'srp-refcheck-summary', text: `${this.results.length}개 중 찾음 ${count('ok')} · 확인 필요 ${count('differs')} · 라이브러리에 없음 ${count('missing')}  (대조: ${this.source})` });
+    this.titleEl.setText('Reference check');
+    el.createEl('p', { cls: 'srp-refcheck-summary', text: `${this.results.length} references: ${count('ok')} found · ${count('differs')} to check · ${count('missing')} not in the library  (checked against ${this.source})` });
     const group = (status, title, desc) => {
       const rows = this.results.filter((r) => r.status === status);
       if (!rows.length) return;
@@ -475,9 +475,9 @@ class RefCheckModal extends Modal {
         row.addEventListener('click', () => { this.close(); this.onPick(r.line); });
       }
     };
-    group('missing', '라이브러리에 없음', '.bib에도 Zotero에도 없는 문헌: 실제로 있는 문헌인지, 서지가 맞는지 확인.');
-    group('differs', '확인 필요', '같은 문헌을 찾았지만 연도나 첫 저자가 다름.');
-    if (!count('missing') && !count('differs')) el.createEl('p', { text: '모든 참고문헌을 라이브러리에서 찾았고, 연도와 첫 저자도 맞음.' });
+    group('missing', 'Not in the library', 'In neither the .bib nor Zotero: check that the work exists and the details are right.');
+    group('differs', 'To check', 'Found, but the year or the first author differs.');
+    if (!count('missing') && !count('differs')) el.createEl('p', { text: 'Every reference is in the library, with matching year and first author.' });
   }
   onClose() { this.contentEl.empty(); }
 }
@@ -563,8 +563,8 @@ function checkReferences(refs, bib, items) {
     if (!b && !it) return { n: ref.n, line: ref.line, text: ref.text, status: 'missing', where: '', notes: [] };
     const year = b ? b.year : it.year, family = b ? b.family : (it.creators[0] || {}).family;
     const notes = [], y = yearOf(ref.text);
-    if (year && y && year !== y) notes.push(`연도 ${y} → 라이브러리 ${year}`);
-    if (!has(ref.text, family)) notes.push(`첫 저자 ${family}가 글에 없음`);
+    if (year && y && year !== y) notes.push(`year ${y}, library ${year}`);
+    if (!has(ref.text, family)) notes.push(`first author ${family} not in the entry`);
     return { n: ref.n, line: ref.line, text: ref.text, status: notes.length ? 'differs' : 'ok', where: b ? '.bib' : 'Zotero', notes };
   });
 }
@@ -1027,13 +1027,13 @@ module.exports = class SrpCitations extends Plugin {
           items.push(...page.map(fromZoteroApi).filter((it) => it.title && !/^(attachment|note|annotation)$/.test(it.type)));
           if (page.length < 100) break;
         }
-      } catch (e) { items = null; why = 'Zotero가 켜져 있지 않거나, Zotero 고급 설정에서 다른 앱과의 통신이 꺼져 있음'; }
+      } catch (e) { items = null; why = 'Zotero is not running, or "Allow other applications on this computer to communicate with Zotero" is off'; }
     }
     if (!items && this.settings.cslPath) {
       try { const raw = await this.app.vault.adapter.read(normalizePath(this.settings.cslPath)); const j = JSON.parse(raw); items = (Array.isArray(j) ? j : j.items || []).map(fromCsl).filter((it) => it.title); }
-      catch (e) { why = (why ? why + '; ' : '') + 'CSL JSON 파일을 읽지 못함: ' + this.settings.cslPath; }
+      catch (e) { why = (why ? why + '; ' : '') + 'cannot read the CSL JSON file ' + this.settings.cslPath; }
     }
-    if (!items) { if (!quiet) new Notice('Zotero 문헌을 가져오지 못함' + (why ? ': ' + why : '') + '. SRP Citations 설정을 확인.', 8000); return null; }
+    if (!items) { if (!quiet) new Notice('Could not load the Zotero library' + (why ? ': ' + why : '') + '. Check the SRP Citations settings.', 8000); return null; }
     this.zCache = { t: Date.now(), items };
     return items;
   }
@@ -1066,8 +1066,8 @@ module.exports = class SrpCitations extends Plugin {
           const last = L.length - 1;
           editor.replaceRange(`${L[last].trim() ? '\n' : ''}\n---\n\n## ${this.settings.refHeading}\n${entry}\n`, { line: last, ch: L[last].length });
         }
-        new Notice(`[${n}] 새 참고문헌 항목을 추가함`);
-      } else new Notice(`[${n}] 이미 참고문헌에 있는 문헌`);
+        new Notice(`[${n}] added to the references`);
+      } else new Notice(`[${n}] already in the references`);
       editor.setCursor({ line: cur.line, ch: cur.ch + String(n).length + 2 });
       return n;
     }
@@ -1086,7 +1086,7 @@ module.exports = class SrpCitations extends Plugin {
         const os = require('os'), fs = require('fs');
         text = fs.readFileSync(p.replace(/^~(?=\/|$)/, os.homedir()), 'utf8');
       } else text = await this.app.vault.adapter.read(normalizePath(p));
-    } catch (e) { new Notice('BibTeX 파일을 읽지 못함: ' + p, 6000); return { path: p, entries: [] }; }
+    } catch (e) { new Notice('Cannot read the BibTeX file: ' + p, 6000); return { path: p, entries: [] }; }
     return { path: p, entries: parseBib(text) };
   }
 
@@ -1099,7 +1099,7 @@ module.exports = class SrpCitations extends Plugin {
     const items = unmatched ? (await this.zoteroItems(true)) || [] : [];
     const resolved = resolveBibKeys(refs, bib.entries, items);
     const count = (src) => resolved.filter((r) => r.source === src).length;
-    return { resolved, bib, keys: new Map(resolved.map((r) => [r.n, r.key])), summary: `.bib ${count('bib')} · Zotero ${count('zotero')} · 글에서 ${count('text')}` };
+    return { resolved, bib, keys: new Map(resolved.map((r) => [r.n, r.key])), summary: `.bib ${count('bib')} · Zotero ${count('zotero')} · from the text ${count('text')}` };
   }
 
   // The note as LaTeX on the clipboard: the body alone (to paste into a paper) or a whole document with a preamble.
@@ -1122,8 +1122,8 @@ module.exports = class SrpCitations extends Plugin {
       const tex = toLatex(text, { standalone, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names, keys: b ? b.keys : null, bibEntries });
       await navigator.clipboard.writeText(tex);
       const missing = b ? new Set(b.resolved.filter((r) => r.entry).map((r) => r.key)).size : 0;
-      new Notice((standalone ? 'LaTeX 문서를 클립보드에 복사함' : 'LaTeX 본문을 클립보드에 복사함') + (b ? `\n인용 키: ${b.summary}` + (!standalone && missing ? `\n.bib에 없는 ${missing}개는 명령 'Copy BibTeX entries missing from the .bib'로 복사` : '') : ''), 8000);
-    })().catch((e) => { console.error('srp-citations: latex', e); new Notice('LaTeX 변환 실패: ' + e.message); });
+      new Notice((standalone ? 'Copied the LaTeX document' : 'Copied the LaTeX body') + (b ? `\nCitation keys: ${b.summary}` + (!standalone && missing ? `\n${missing} not in the .bib: run 'Copy BibTeX entries missing from the .bib'` : '') : ''), 8000);
+    })().catch((e) => { console.error('srp-citations: latex', e); new Notice('LaTeX conversion failed: ' + e.message); });
     return true;
   }
 
@@ -1136,17 +1136,17 @@ module.exports = class SrpCitations extends Plugin {
     (async () => {
       const file = view.file, text = await this.app.vault.cachedRead(file);
       const refs = referenceEntries(text);
-      if (!refs.length) { new Notice('참고문헌 목록이 없음'); return; }
+      if (!refs.length) { new Notice('No reference list in this note'); return; }
       const bib = await this.readBib(file);
       const items = (await this.zoteroItems(true)) || [];
-      const source = [bib.entries.length ? `.bib ${bib.entries.length}개` : '', items.length ? `Zotero ${items.length}개` : ''].filter(Boolean).join(' · ');
-      if (!source) { new Notice('대조할 라이브러리가 없음: Zotero를 켜거나, 설정의 CSL JSON 파일이나 BibTeX 파일을 지정.', 8000); return; }
+      const source = [bib.entries.length ? `.bib (${bib.entries.length})` : '', items.length ? `Zotero (${items.length})` : ''].filter(Boolean).join(' · ');
+      if (!source) { new Notice('No library to check against: open Zotero, or set a CSL JSON or BibTeX file in the settings.', 8000); return; }
       const results = checkReferences(refs, bib.entries, items);
       new RefCheckModal(this.app, results, source, (line) => {
         if (view.getMode() === 'preview') view.previewMode.applyScroll(line);
         else { const pos = { line, ch: 0 }; view.editor.setCursor(pos); view.editor.scrollIntoView({ from: pos, to: pos }, true); }
       }).open();
-    })().catch((e) => { console.error('srp-citations: check references', e); new Notice('참고문헌 확인 실패: ' + e.message); });
+    })().catch((e) => { console.error('srp-citations: check references', e); new Notice('Reference check failed: ' + e.message); });
     return true;
   }
 
@@ -1157,12 +1157,12 @@ module.exports = class SrpCitations extends Plugin {
     if (checking) return true;
     (async () => {
       const b = await this.bibFor(file, await this.app.vault.cachedRead(file));
-      if (!b) { new Notice('참고문헌 목록이 없음'); return; }
+      if (!b) { new Notice('No reference list in this note'); return; }
       const entries = [...new Set(b.resolved.filter((r) => r.entry).map((r) => r.entry))];
-      if (!entries.length) { new Notice(`모든 참고문헌이 이미 ${b.bib.path || '.bib'}에 있음`); return; }
+      if (!entries.length) { new Notice(`Every reference is already in ${b.bib.path || 'the .bib'}`); return; }
       await navigator.clipboard.writeText(entries.join('\n\n') + '\n');
-      new Notice(`BibTeX 항목 ${entries.length}개를 클립보드에 복사함 (${b.summary})`, 8000);
-    })().catch((e) => { console.error('srp-citations: bibtex', e); new Notice('BibTeX 변환 실패: ' + e.message); });
+      new Notice(`Copied ${entries.length} BibTeX entries (${b.summary})`, 8000);
+    })().catch((e) => { console.error('srp-citations: bibtex', e); new Notice('BibTeX conversion failed: ' + e.message); });
     return true;
   }
 
@@ -1241,7 +1241,7 @@ module.exports = class SrpCitations extends Plugin {
       const fm = m ? null : FIG_CAPTION.exec(p.textContent);
       if (!m && !fm) continue;
       if (fm) {
-        // only a `그림:` line that belongs to an image table; elsewhere it stays ordinary text
+        // only a `Figure:` line that belongs to an image table; elsewhere it stays ordinary text
         // without section info (PDF export) the caption is matched by its text
         const capText = splitId(fm[2]).text;
         const f = info ? labels.figures.find((x) => x.figTable && x.capInfo && x.capInfo.line >= info.lineStart && x.capInfo.line <= info.lineEnd)

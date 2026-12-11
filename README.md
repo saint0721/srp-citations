@@ -30,7 +30,7 @@ With Saint Red Paper, the theme draws everything in its paper style and its Styl
 | `\[n\]` entries under `## References`, one per line | A paper-style reference list with a hanging indent, in Live Preview too |
 | A leading `# Title` and an `updated` (or `date`, `created`) property | The date under the paper title in PDF export |
 
-Korean captions work the same way: `표: 설명`, `그림: 설명`, and a reference list under `## 참고문헌` or `## 출처`.
+Korean notes work the same way: the Korean words for Table, Figure, and References are recognized too.
 
 Only tables with a caption are numbered, as with LaTeX `\caption`; a note's opening overview table stays unnumbered.
 
