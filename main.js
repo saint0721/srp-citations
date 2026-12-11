@@ -9,7 +9,10 @@ const TABLE_CAPTION = /^(\s*(?:표|Table|Tab\.)\s*[:：]\s*)(.+?)\s*$/;
 const FIG_CAPTION = /^(\s*(?:그림|Figure|Fig\.)\s*[:：]\s*)(.+?)\s*$/;
 const ID_TAG = /\s*\{#((?:tab|fig|box|def|hyp|rq):[^}\s]+)\}/;
 const CITE_ANY = /\\?\[\d+(?:\s*[,\u2013-]\s*\d+)*\\?\]/g;
-const XREF = /@((?:tab|fig|box|def|hyp|rq):[\w\-.ㄱ-힝]+)/g;
+const XREF = /@((?:tab|fig|box|def|hyp|rq|eq):[\w\-.ㄱ-힝]+)/g;
+// Display equations are numbered only when labelled, with a TeX comment inside the block: `$$ E = mc^2 % {#eq:energy} $$`.
+// (MathJax in Obsidian rejects \label, and text after the closing `$$` breaks the block; a comment shows nowhere.)
+const EQ_TAG = /\{#(eq:[^}\s]+)\}/;
 // Theorem-like boxes (amsthm style): each kind is numbered on its own, and `{#box:id}` / `{#def:id}` / `{#hyp:id}` /
 // `{#rq:id}` on the title line lets the text cite it with @box:id etc. (cleveref style).
 const BOX_LINE = /^\s*>\s*\[!(box|definition|hypothesis|rq)\][+-]?\s*(.*)$/i;
@@ -47,6 +50,20 @@ function markFigureTables(el, ctx, labels) {
   }
 }
 
+// Labelled display equations get their number on the math block; the stylesheet prints it as (n) on the right.
+// Reading view: the equations of this section, in order; PDF export (no section info): all of them, in order.
+function markEquations(el, ctx, labels) {
+  const blocks = el.matches && el.matches('.math-block') ? [el] : Array.from(el.querySelectorAll('.math-block'));
+  if (!blocks.length || !labels.equations) return;
+  const info = ctx && ctx.getSectionInfo ? ctx.getSectionInfo(el) : null;
+  const pool = info ? labels.equations.filter((e) => e.line >= info.lineStart && e.line <= info.lineEnd) : labels.equations;
+  blocks.forEach((b, k) => {
+    const e = pool[k];
+    if (e && e.number) b.setAttribute('data-srp-eq', String(e.number));
+    else b.removeAttribute('data-srp-eq');
+  });
+}
+
 // The citation number that opens a reference entry carries the hanging indent (a negative start margin in CSS).
 function markRefNumbers(el) {
   for (const entry of el.querySelectorAll('p.srp-ref-entry, .srp-ref-list > li')) {
@@ -79,6 +96,7 @@ function detectTheme() {
 }
 function tableLabel() { return cssLabel('--srp-table-label', 'Table'); }
 function figureLabel() { return cssLabel('--srp-figure-label', 'Figure'); }
+function equationLabel() { return cssLabel('--srp-equation-label', 'Eq.'); }
 function splitId(text) {
   const m = ID_TAG.exec(text || '');
   return m ? { text: text.replace(ID_TAG, '').trim(), id: m[1] } : { text: (text || '').trim(), id: null };
@@ -168,7 +186,36 @@ function collectLabels(text) {
       if (cap.id) ids.set(cap.id, { kind: 'fig', number: entry.number });
     }
   }
-  return { tables, figures, boxes, ids, refLines };
+  const equations = collectEquations(lines, ids);
+  return { tables, figures, boxes, equations, ids, refLines };
+}
+
+// Display math (`$$ … $$`, also inside callouts and on one line) in reading order; only labelled ones get a number.
+// Unlabelled ones are kept too, so the k-th rendered math block can be matched to the k-th entry.
+function collectEquations(lines, ids) {
+  const eqs = [];
+  let inFence = false, inFront = lines[0] === '---', open = null, count = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (inFront) { if (i > 0 && raw === '---') inFront = false; continue; }
+    if (!open && /^\s*(```|~~~)/.test(raw)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const line = raw.replace(/^(\s*>\s?)+/, '');
+    let pos = 0, k;
+    while ((k = line.indexOf('$$', pos)) >= 0) {
+      if (open) {
+        open.tex.push(line.slice(pos, k));
+        const tex = open.tex.join('\n'), m = EQ_TAG.exec(tex);
+        const entry = { line: open.line, end: i, tex, id: m ? m[1] : null, number: m ? ++count : null };
+        eqs.push(entry);
+        if (entry.id) ids.set(entry.id, { kind: 'eq', number: entry.number });
+        open = null;
+      } else open = { line: i, tex: [] };
+      pos = k + 2;
+    }
+    if (open) open.tex.push(line.slice(pos));
+  }
+  return eqs;
 }
 // `@hyp:main은`: ids may hold Hangul, so a particle glued to the reference is read as part of it.
 // Take the longest known id that the match starts with and leave the rest as plain text.
@@ -184,6 +231,7 @@ function xrefText(id, labels) {
   if (!hit) return null;
   if (hit.kind === 'tab') return `${tableLabel()} ${hit.number}`;
   if (hit.kind === 'fig') return `${figureLabel()} ${hit.number}`;
+  if (hit.kind === 'eq') return `${equationLabel()} (${hit.number})`;
   if (hit.kind === 'box') return `「${hit.title}」`;  // plain boxes are unnumbered: cite them by title
   const [v, d] = BOX_LABEL[hit.kind] || BOX_LABEL.box;
   return `${cssLabel(v, d)} ${hit.number}`;
@@ -333,6 +381,27 @@ function livePreviewExtension(plugin) {
         const fig = this.labels.figures.find((f) => Math.abs(f.from - pos) <= 2);
         if (fig) embed.setAttribute('data-srp-number', String(fig.number));
       }
+      this.syncEquations(view);
+    }
+    // A math widget starts on its `$$` line. Math inside a callout widget is matched by its order among the
+    // equations of that quoted block.
+    syncEquations(view) {
+      const doc = view.state.doc, eqs = this.labels.equations;
+      for (const m of view.dom.querySelectorAll('.math-block')) {
+        const host = m.classList.contains('cm-embed-block') ? m : m.closest('.cm-embed-block');
+        let ln = -1;
+        try { ln = doc.lineAt(view.posAtDOM(host || m)).number - 1; } catch (e) { continue; }
+        let e = null;
+        if (!host || host === m) e = eqs.find((x) => x.line <= ln && ln <= x.end);
+        else {
+          let end = ln;
+          while (end + 1 < doc.lines && /^\s*>/.test(doc.line(end + 2).text)) end++;
+          const inBlock = eqs.filter((x) => x.line >= ln && x.line <= end);
+          e = inBlock[[...host.querySelectorAll('.math-block')].indexOf(m)];
+        }
+        if (e && e.number) m.setAttribute('data-srp-eq', String(e.number));
+        else m.removeAttribute('data-srp-eq');
+      }
     }
   }, { decorations: (v) => v.decorations });
 }
@@ -398,6 +467,283 @@ class SrpSettings extends PluginSettingTab {
   }
 }
 
+// ---------- LaTeX: the note as LaTeX source ----------
+// Turns the note's conventions into their LaTeX counterparts: `[n]` → \cite, the reference list → thebibliography,
+// captioned tables and figures → floats with \caption and \label, boxes → amsthm environments, labelled equations →
+// equation with \label, `@tab:x` → \cref. Images keep their file name only; compile with XeLaTeX for Korean text.
+
+const TEX_ESC = { '\\': '\\textbackslash{}', '&': '\\&', '%': '\\%', $: '\\$', '#': '\\#', _: '\\_', '{': '\\{', '}': '\\}', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' };
+function texEscape(s) { return s.replace(/[\\&%$#_{}~^]/g, (c) => TEX_ESC[c]); }
+const IMG_FILE = /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf)$/i;
+const TEX_HEADINGS = ['section', 'section', 'subsection', 'subsubsection', 'paragraph', 'paragraph'];
+const TEX_ENVS = { definition: 'definition', hypothesis: 'hypothesis', rq: 'researchq' };  // \rq is a LaTeX quote command
+
+function citeKeys(inner) {
+  const out = [];
+  for (const part of inner.split(',')) {
+    const r = part.trim().split(/\s*[\u2013-]\s*/).map(Number);
+    if (r.length === 2 && r[0] <= r[1]) for (let k = r[0]; k <= r[1]; k++) out.push(`r${k}`);
+    else out.push(`r${r[0]}`);
+  }
+  return out.join(',');
+}
+
+// Inline Markdown → LaTeX. Text between the recognised pieces is escaped; math is kept as written.
+function texInline(s, st) {
+  const rules = [
+    [/`([^`]+)`/, (m) => `\\texttt{${texEscape(m[1])}}`],
+    [/\$\$([\s\S]+?)\$\$/, (m) => `\\[${m[1]}\\]`],
+    [/\$(?!\s)((?:\\.|[^$\\])+?)\$/, (m) => `$${m[1]}$`],
+    [/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/, () => ''],
+    [/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/, (m) => texEscape((m[2] || m[1]).trim())],
+    [/!\[[^\]]*\]\([^)]*\)/, () => ''],
+    [/\[([^\]]+)\]\((https?:[^)\s]+)\)/, (m) => `\\href{${m[2].replace(/[%#]/g, '\\$&')}}{${texInline(m[1], st)}}`],
+    [/\[\^([^\]]+)\]/, (m) => (st.footnotes.has(m[1]) ? `\\footnote{${texInline(st.footnotes.get(m[1]), st)}}` : '')],
+    [/\\?\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\\?\]/, (m) => `\\cite{${citeKeys(m[1])}}`],
+    [/@((?:tab|fig|box|def|hyp|rq|eq):[\w\-.ㄱ-힝]+)/, (m) => {
+      const raw = m[1];
+      for (let n = raw.length; n > 0; n--) {
+        const hit = st.ids.get(raw.slice(0, n));
+        if (!hit) continue;
+        const ref = hit.kind === 'box' ? '``' + texEscape(hit.title || '') + "''" : `\\cref{${raw.slice(0, n)}}`;
+        return ref + texEscape(raw.slice(n));
+      }
+      return texEscape(m[0]);
+    }],
+    [/\*\*(.+?)\*\*|__(.+?)__/, (m) => `\\textbf{${texInline(m[1] || m[2], st)}}`],
+    [/\*(?!\s)(.+?)\*|(?<![\w])_(?!\s)(.+?)_(?![\w])/, (m) => `\\emph{${texInline(m[1] || m[2], st)}}`],
+    [/~~(.+?)~~|==(.+?)==/, (m) => texInline(m[1] || m[2], st)],
+    [/<br\s*\/?>/i, () => '\\\\ '],
+    [/<\/?[a-z][^>]*>/i, () => ''],
+    [/https?:\/\/[^\s)>\]]+/, (m) => `\\url{${m[0].replace(/[%#]/g, '\\$&')}}`],
+  ];
+  let out = '', rest = s;
+  while (rest) {
+    let best = null;
+    for (const [re, fn] of rules) {
+      const m = re.exec(rest);
+      if (m && (!best || m.index < best.m.index)) best = { m, fn };
+    }
+    if (!best) { out += texEscape(rest); break; }
+    out += texEscape(rest.slice(0, best.m.index)) + best.fn(best.m);
+    rest = rest.slice(best.m.index + best.m[0].length);
+  }
+  return out;
+}
+
+function splitRow(line) {
+  const t = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+}
+
+function texTable(rows, st, cap) {
+  const isSep = (r) => r.every((c) => /^:?-{2,}:?$/.test(c));
+  const sepAt = rows.findIndex(isSep);
+  const align = sepAt >= 0 ? rows[sepAt].map((c) => (c.startsWith(':') && c.endsWith(':') ? 'c' : c.endsWith(':') ? 'r' : 'l')) : rows[0].map(() => 'l');
+  const head = sepAt > 0 ? rows.slice(0, sepAt) : [];
+  const body = rows.filter((r, k) => k !== sepAt && !head.includes(r));
+  const row = (r) => r.map((c) => texInline(c, st)).join(' & ') + ' \\\\';
+  const tab = [`\\begin{tabular}{${align.join('')}}`, '\\toprule', ...head.map(row), ...(head.length ? ['\\midrule'] : []), ...body.map(row), '\\bottomrule', '\\end{tabular}'];
+  if (!cap) return ['\\begin{center}', ...tab, '\\end{center}'].join('\n');
+  return ['\\begin{table}[htbp]', '\\centering', `\\caption{${texInline(cap.text, st)}}${cap.id ? `\\label{${cap.id}}` : ''}`, ...tab, '\\end{table}'].join('\n');
+}
+
+function texFigure(files, cap, st) {
+  const w = files.length > 1 ? `${(0.95 / files.length).toFixed(2)}\\linewidth` : '0.8\\linewidth';
+  const imgs = files.map((f) => `\\includegraphics[width=${w}]{${f.split('/').pop()}}`).join('\\hfill\n');
+  if (!cap) return `\\begin{center}\n${imgs}\n\\end{center}`;
+  return ['\\begin{figure}[htbp]', '\\centering', imgs, `\\caption{${texInline(cap.text, st)}}${cap.id ? `\\label{${cap.id}}` : ''}`, '\\end{figure}'].join('\n');
+}
+
+function texList(items, st) {
+  // items: { indent, ordered, text }; nested by indentation
+  const out = [];
+  const walk = (k, indent) => {
+    const env = items[k].ordered ? 'enumerate' : 'itemize';
+    out.push(`\\begin{${env}}`);
+    while (k < items.length && items[k].indent >= indent) {
+      if (items[k].indent > indent) { k = walk(k, items[k].indent); continue; }
+      out.push(`\\item ${texInline(items[k].text.replace(/^\[[ xX]\]\s+/, ''), st)}`);
+      k++;
+    }
+    out.push(`\\end{${env}}`);
+    return k;
+  };
+  let k = 0;
+  while (k < items.length) k = walk(k, items[k].indent);
+  return out.join('\n');
+}
+
+// Block structure, line by line. `lines` holds no frontmatter; quoted blocks are converted recursively.
+function texBlocks(lines, st) {
+  const out = [];
+  let para = [], pendingCap = null, i = 0;
+  const flush = () => { if (para.length) out.push(texInline(para.join('\n'), st)); para = []; };
+  const emitCaptionAsText = () => { if (pendingCap) { out.push(texInline(pendingCap.raw, st)); pendingCap = null; } };
+  // in a table cell the alias bar is escaped (`![[a.png\\|360]]`): the backslash is not part of the file name
+  const imageFiles = (text) => [...text.matchAll(/!\[\[([^\]|]+?)\\?(?:\|[^\]]*)?\]\]/g)].map((m) => m[1]).filter((f) => IMG_FILE.test(f));
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*(```|~~~)/.test(line)) {
+      flush(); emitCaptionAsText();
+      const fence = line.trim().slice(0, 3), body = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) body.push(lines[i++]);
+      i++;
+      out.push(`\\begin{verbatim}\n${body.join('\n')}\n\\end{verbatim}`);
+      continue;
+    }
+    if (!line.trim()) { flush(); i++; continue; }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      flush(); emitCaptionAsText();
+      if (REF_HEADING.test(line)) {
+        const items = [];
+        i++;
+        while (i < lines.length && !/^#{1,6}\s/.test(lines[i])) { const m = REF_LINE.exec(lines[i]); if (m) items.push(`\\bibitem{r${m[3]}} ${texInline(m[6], st)}`); i++; }
+        if (items.length) out.push(['\\begin{thebibliography}{99}', ...items, '\\end{thebibliography}'].join('\n'));
+        continue;
+      }
+      const title = h[2].replace(/^\s*(\d+(\.\d+)*|[IVX]+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\.?\s+/, '').trim();
+      out.push(`\\${TEX_HEADINGS[h[1].length - 1]}{${texInline(title, st)}}`);
+      i++; continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { flush(); i++; continue; }
+    if (/^\s*\$\$/.test(line)) {
+      flush(); emitCaptionAsText();
+      const tex = [];
+      let rest = line.replace(/^\s*\$\$/, '');
+      while (true) {
+        const k = rest.indexOf('$$');
+        if (k >= 0) { tex.push(rest.slice(0, k)); i++; break; }
+        tex.push(rest); i++;
+        if (i >= lines.length) break;
+        rest = lines[i];
+      }
+      let body = tex.join('\n');
+      const m = EQ_TAG.exec(body);
+      body = body.replace(/%[^\n]*\{#eq:[^}]*\}[^\n]*/g, '').replace(EQ_TAG, '').trim();
+      out.push(m ? `\\begin{equation}\\label{${m[1]}}\n${body}\n\\end{equation}` : `\\[\n${body}\n\\]`);
+      continue;
+    }
+    if (/^\s*>/.test(line)) {
+      flush(); emitCaptionAsText();
+      const inner = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) inner.push(lines[i++].replace(/^\s*>\s?/, ''));
+      const c = /^\[!([\w-]+)\][+-]?\s*(.*)$/.exec(inner[0] || '');
+      if (!c) { out.push(`\\begin{quote}\n${texBlocks(inner, st)}\n\\end{quote}`); continue; }
+      const kind = c[1].toLowerCase(), { text: title, id } = splitId(c[2]);
+      const body = texBlocks(inner.slice(1), st);
+      if (TEX_ENVS[kind]) out.push(`\\begin{${TEX_ENVS[kind]}}${title ? `[${texInline(title, st)}]` : ''}${id ? `\\label{${id}}` : ''}\n${body}\n\\end{${TEX_ENVS[kind]}}`);
+      else if (/^(summary|abstract|tldr)$/.test(kind)) out.push(`\\begin{abstract}\n${body}\n\\end{abstract}`);
+      else if (kind === 'figure') out.push(`\\begin{figure}[htbp]\n\\centering\n\\fbox{\\parbox{0.8\\linewidth}{\\centering ${texInline(title || 'Figure', st)}\\\\ ${body}}}\n\\end{figure}`);
+      else out.push(`\\begin{quote}\n${title ? `\\textbf{${texInline(title, st)}}\\par\n` : ''}${body}\n\\end{quote}`);
+      continue;
+    }
+    if (/^\s*\|/.test(line)) {
+      flush();
+      const rowsRaw = [];
+      while (i < lines.length && /^\s*\|/.test(lines[i])) rowsRaw.push(lines[i++]);
+      const files = imageFiles(rowsRaw.join('\n'));
+      if (files.length) {
+        let cap = pendingCap && pendingCap.fig ? pendingCap : null;
+        if (!cap) {
+          let j = i;
+          while (j < lines.length && j <= i + 1 && !lines[j].trim()) j++;
+          const fm = FIG_CAPTION.exec(lines[j] || '');
+          if (fm) { cap = splitId(fm[2]); i = j + 1; }
+        }
+        if (pendingCap && !pendingCap.fig) emitCaptionAsText();
+        pendingCap = null;
+        out.push(texFigure(files, cap, st));
+        continue;
+      }
+      const cap = pendingCap && !pendingCap.fig ? pendingCap : null;
+      if (pendingCap && pendingCap.fig) emitCaptionAsText();
+      pendingCap = null;
+      out.push(texTable(rowsRaw.map(splitRow), st, cap));
+      continue;
+    }
+    const tm = TABLE_CAPTION.exec(line), fm = tm ? null : FIG_CAPTION.exec(line);
+    if ((tm || fm) && !para.length) {
+      emitCaptionAsText();
+      pendingCap = { ...splitId((tm || fm)[2]), fig: !!fm, raw: line };
+      i++; continue;
+    }
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (li) {
+      flush(); emitCaptionAsText();
+      const items = [];
+      while (i < lines.length) {
+        const m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+        if (m) { items.push({ indent: m[1].replace(/\t/g, '    ').length, ordered: /\d/.test(m[2]), text: m[3] }); i++; continue; }
+        if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && items.length) { items[items.length - 1].text += ' ' + lines[i].trim(); i++; continue; }
+        break;
+      }
+      out.push(texList(items, st));
+      continue;
+    }
+    const files = imageFiles(line);
+    if (files.length && !line.replace(/!\[\[[^\]]+\]\]/g, '').trim()) {
+      flush(); emitCaptionAsText();
+      const alt = (/!\[\[[^\]|]+\|([^\]]*)\]\]/.exec(line) || [])[1] || '';
+      const cap = isCaptionText(alt.trim(), files[0].split('/').pop()) ? splitId(alt) : null;
+      out.push(texFigure(files, cap, st));
+      i++; continue;
+    }
+    emitCaptionAsText();
+    para.push(line);
+    i++;
+  }
+  flush(); emitCaptionAsText();
+  return out.join('\n\n');
+}
+
+// opts: { standalone, title, date, names: { table, figure, equation, definition, hypothesis, rq } }
+function toLatex(text, opts) {
+  opts = opts || {};
+  const names = Object.assign({ table: 'Table', figure: 'Figure', equation: 'Eq.', definition: 'Definition', hypothesis: 'Hypothesis', rq: 'Research Question' }, opts.names || {});
+  let lines = text.replace(/\r\n/g, '\n').split('\n');
+  if (lines[0] === '---') { const end = lines.indexOf('---', 1); if (end > 0) lines = lines.slice(end + 1); }
+  const labels = collectLabels(lines.join('\n'));
+  const footnotes = new Map();
+  lines = lines.filter((l) => { const m = /^\[\^([^\]]+)\]:\s*(.*)$/.exec(l); if (m) { footnotes.set(m[1], m[2]); return false; } return true; });
+  let title = opts.title || '';
+  const first = lines.findIndex((l) => /^#{1,6}\s/.test(l));
+  if (first >= 0 && /^#\s/.test(lines[first])) { title = lines[first].replace(/^#\s+/, '').trim(); lines.splice(first, 1); }
+  const st = { ids: labels.ids, footnotes };
+  const body = texBlocks(lines, st).replace(/\n{3,}/g, '\n\n').trim();
+  if (!opts.standalone) return body + '\n';
+  const korean = /[가-힣]/.test(text);
+  const cn = (env, name) => `\\crefname{${env}}{${name}}{${name}}\\Crefname{${env}}{${name}}{${name}}`;
+  return [
+    `% From the Obsidian note "${title}" (SRP Citations). Compile with XeLaTeX${korean ? ' (Korean text: kotex)' : ''}; copy the images next to this file.`,
+    '\\documentclass[11pt]{article}',
+    ...(korean ? ['\\usepackage{kotex}'] : []),
+    '\\usepackage{amsmath,amssymb,amsthm}',
+    '\\usepackage{booktabs,graphicx}',
+    '\\usepackage[hidelinks]{hyperref}',
+    '\\usepackage[nameinlink]{cleveref}',
+    '\\theoremstyle{definition}',
+    `\\newtheorem{definition}{${names.definition}}`,
+    `\\newtheorem{hypothesis}{${names.hypothesis}}`,
+    `\\newtheorem{researchq}{${names.rq}}`,
+    cn('table', names.table), cn('figure', names.figure), cn('equation', names.equation),
+    cn('definition', names.definition), cn('hypothesis', names.hypothesis), cn('researchq', names.rq),
+    `\\title{${texInline(title, st)}}`,
+    `\\date{${texEscape(opts.date || '')}}`,
+    '\\author{}',
+    '',
+    '\\begin{document}',
+    '\\maketitle',
+    '',
+    body,
+    '',
+    '\\end{document}',
+    '',
+  ].join('\n');
+}
+
 // ---------- plugin ----------
 
 module.exports = class SrpCitations extends Plugin {
@@ -414,7 +760,7 @@ module.exports = class SrpCitations extends Plugin {
       step('gap', () => markSourceGap(el, ctx));
       step('before gap', () => markBeforeGap(el, ctx));
       const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
-      let labels = { tables: [], figures: [], boxes: [], ids: new Map(), refLines: new Set() };
+      let labels = { tables: [], figures: [], boxes: [], equations: [], ids: new Map(), refLines: new Set() };
       if (file && file.extension === 'md') { try { labels = await this.labels(file); } catch (e) { console.error('srp-citations: labels', e); } }
       step('reference lines', () => splitReferenceLines(el, ctx, labels));
       step('citations', () => this.wrapCitations(el));
@@ -425,6 +771,7 @@ module.exports = class SrpCitations extends Plugin {
       step('reference numbers', () => markRefNumbers(el));
       step('numbered headings', () => markNumberedHeadings(el));
       step('figure tables', () => markFigureTables(el, ctx, labels));
+      step('equations', () => markEquations(el, ctx, labels));
       step('reference lists', () => markRefLists(el, ctx, labels));
       step('title date', () => this.markTitleDate(el, ctx, file));
     });
@@ -443,6 +790,8 @@ module.exports = class SrpCitations extends Plugin {
     this.pageItem.addClass('srp-page-estimate');
     this.pageItem.onClickEvent(() => this.updatePages(true));
     this.addCommand({ id: 'estimate-pdf-pages', name: 'Estimate PDF pages', callback: () => this.updatePages(true) });
+    this.addCommand({ id: 'copy-latex', name: 'Copy note as LaTeX', checkCallback: (checking) => this.copyLatex(false, checking) });
+    this.addCommand({ id: 'copy-latex-document', name: 'Copy note as a LaTeX document', checkCallback: (checking) => this.copyLatex(true, checking) });
     this.addCommand({ id: 'insert-zotero-citation', name: 'Insert citation from Zotero', editorCallback: (editor, view) => this.insertFromZotero(editor, view) });
     this.settings = Object.assign({ zoteroSource: 'app', cslPath: '', refHeading: 'References' }, (await this.loadData()) || {});
     this.addSettingTab(new SrpSettings(this.app, this));
@@ -519,6 +868,27 @@ module.exports = class SrpCitations extends Plugin {
       editor.setCursor({ line: cur.line, ch: cur.ch + String(n).length + 2 });
       return n;
     }
+  }
+
+  // The note as LaTeX on the clipboard: the body alone (to paste into a paper) or a whole document with a preamble.
+  // Labels follow the theme's Style Settings (Table, Figure, Eq., Hypothesis ...), so \cref prints the same words.
+  copyLatex(standalone, checking) {
+    const file = this.app.workspace.getActiveFile();
+    if (!file || file.extension !== 'md') return false;
+    if (checking) return true;
+    (async () => {
+      const text = await this.app.vault.cachedRead(file);
+      const fm = (this.app.metadataCache.getFileCache(file) || {}).frontmatter || {};
+      const raw = fm.updated || fm.date || fm.created;
+      const names = {
+        table: tableLabel(), figure: figureLabel(), equation: equationLabel(),
+        definition: cssLabel(...BOX_LABEL.def), hypothesis: cssLabel(...BOX_LABEL.hyp), rq: cssLabel(...BOX_LABEL.rq),
+      };
+      const tex = toLatex(text, { standalone, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names });
+      await navigator.clipboard.writeText(tex);
+      new Notice(standalone ? 'LaTeX 문서를 클립보드에 복사함' : 'LaTeX 본문을 클립보드에 복사함');
+    })().catch((e) => { console.error('srp-citations: latex', e); new Notice('LaTeX 변환 실패: ' + e.message); });
+    return true;
   }
 
   // The note's `# Title` (its first heading) carries the date from the properties (updated, else date, else created);

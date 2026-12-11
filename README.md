@@ -25,7 +25,8 @@ With Saint Red Paper, the theme draws everything in its paper style and its Styl
 | An image in a one-cell table with `Figure: caption {#fig:name}` below it | A centered figure with a numbered caption |
 | `![[image.png\|caption]]` | The caption under the image |
 | `> [!hypothesis] Title {#hyp:name}`, `> [!definition]`, `> [!rq]` | Boxes numbered per kind: `Hypothesis 1.`, `Definition 1.`, `Research Question 1.` |
-| `@tab:name`, `@fig:name`, `@hyp:name` in the text | The current number, for example `Table 1`; an unknown name shows in red |
+| A display equation with `% {#eq:name}` inside it: `$$ E = mc^2 % {#eq:energy} $$` | The equation number on the right, `(1)`; equations without a label stay unnumbered |
+| `@tab:name`, `@fig:name`, `@hyp:name`, `@eq:name` in the text | The current number, for example `Table 1` or `Eq. (1)`; an unknown name shows in red |
 | `\[n\]` entries under `## References`, one per line | A paper-style reference list with a hanging indent, in Live Preview too |
 | A leading `# Title` and an `updated` (or `date`, `created`) property | The date under the paper title in PDF export |
 
@@ -37,6 +38,25 @@ Only tables with a caption are numbered, as with LaTeX `\caption`; a note's open
 
 - **Renumber citations by first appearance**: renumbers `[n]` in the text by first appearance and reorders the reference list to match; uncited entries move to the end, and numbers that are not in the list are left alone.
 - **Estimate PDF pages**: the status bar shows `PDF ≈ n p`, the estimated page count without the reference list, using your PDF export page size and scale. Click it to recount. It runs a little low, because page breaks before headings and tables are not counted.
+
+### Equations
+
+Only labelled equations are numbered, as with LaTeX's `equation` versus `equation*`. Put the label in a TeX comment inside the block, so it never shows and the formula stays valid LaTeX:
+
+```
+$$
+E = mc^2 % {#eq:energy}
+$$
+```
+
+Obsidian's math renderer rejects `\label`, and text after the closing `$$` breaks the block, which is why the label is a comment. The number shows in reading view, Live Preview, and PDF; `@eq:energy` reads `Eq. (1)` (with Saint Red Paper, the word comes from Style Settings).
+
+### LaTeX
+
+- **Copy note as LaTeX**: the body, ready to paste into a paper.
+- **Copy note as a LaTeX document**: the same with a preamble (`amsthm`, `booktabs`, `graphicx`, `hyperref`, `cleveref`; `kotex` when the note has Korean text), for XeLaTeX.
+
+What becomes what: `[n]` → `\cite{rn}` and the reference list → `thebibliography`; captioned tables → `table` with `booktabs` rules, `\caption`, and `\label`; figures → `figure` with `\includegraphics` (file name only: copy the images next to the `.tex`); `> [!definition]`, `> [!hypothesis]`, `> [!rq]` → numbered theorem environments; labelled equations → `equation` with `\label`; `@tab:name` and the others → `\cref`; `## Heading` → `\section` (hand-written numbers dropped); footnotes → `\footnote`. The cross-reference words (Table, Eq., Hypothesis ...) follow your labels, so the PDF reads the same as the note.
 
 ## Citing from Zotero
 
@@ -58,7 +78,7 @@ Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numb
 - Obsidian `1.4.0` or later. It uses no desktop-only APIs, so it is not limited to desktop.
 - Any theme; [Saint Red Paper](https://github.com/saint0721/saint-red-paper) is recommended for the full paper look and its numbering and label options.
 - Network: only when you insert a citation with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
-- Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo.
+- Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo. The LaTeX commands only write to the clipboard.
 
 ## Install
 

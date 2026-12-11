@@ -16,6 +16,24 @@
   font-size: var(--srp-measure-font, inherit);
 }
 
+/* Labelled display equations: the number on the right, (1), in every theme (reading view, Live Preview, PDF).
+   The side padding keeps a centered formula clear of the number. */
+.math-block[data-srp-eq] {
+  position: relative;
+  padding-inline: 3em;
+}
+
+.math-block[data-srp-eq]::after {
+  content: "(" attr(data-srp-eq) ")";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-text);
+  font-style: normal;
+  color: var(--text-normal);
+}
+
 /* ---------------------------------------------------------------------------
  * Fallback look for any theme other than Saint Red Paper.
  * Saint Red Paper draws all of this itself; the plugin sets body.srp-theme when it is active,
@@ -25,6 +43,7 @@
 body:not(.srp-theme) {
   --srp-table-label: "Table";
   --srp-figure-label: "Figure";
+  --srp-equation-label: "Eq.";
 }
 
 /* citations and cross-references */
