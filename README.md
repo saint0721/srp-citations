@@ -21,7 +21,7 @@ With Saint Red Paper, the theme draws everything in its paper style and its Styl
 | You write | You get |
 | --- | --- |
 | `[3]`, `[1, 2]`, `[3–5]` | Citation numbers in the link color in Live Preview, reading view, and PDF; click to jump to the reference, hover to preview it |
-| `Table: caption {#tab:name}`, a blank line, then the table | A centered, numbered table title (`Table 1. caption`) |
+| `Table: caption {#tab:name}`, a blank line, then the table | A centered, numbered table title (`Table 1. caption`); in PDF, with Saint Red Paper, a table up to a page long moves whole to the next page with its caption, and a longer one breaks with its header repeated |
 | An image in a one-cell table with `Figure: caption {#fig:name}` below it | A centered figure with a numbered caption |
 | `![[image.png\|caption]]` | The caption under the image |
 | `> [!hypothesis] Title {#hyp:name}`, `> [!definition]`, `> [!rq]` | Boxes numbered per kind: `Hypothesis 1.`, `Definition 1.`, `Research Question 1.` |
@@ -56,7 +56,7 @@ Obsidian's math renderer rejects `\label`, and text after the closing `$$` break
 - **Copy note as LaTeX**: the body, ready to paste into a paper.
 - **Copy note as a LaTeX document**: the same with a preamble (`amsthm`, `booktabs`, `graphicx`, `hyperref`, `cleveref`; `kotex` when the note has Korean text), for XeLaTeX.
 
-What becomes what: `[n]` → `\cite{key}` with BibTeX keys (below); captioned tables → `table` with `booktabs` rules, `\caption`, and `\label`; figures → `figure` with `\includegraphics` (file name only: copy the images next to the `.tex`); `> [!definition]`, `> [!hypothesis]`, `> [!rq]` → numbered theorem environments; labelled equations → `equation` with `\label`; `@tab:name` and the others → `\cref`; `## Heading` → `\section` (hand-written numbers dropped); footnotes → `\footnote`. The cross-reference words (Table, Eq., Hypothesis ...) follow your labels, so the PDF reads the same as the note.
+What becomes what: `[n]` → `\cite{key}` with BibTeX keys (below); captioned tables → `table` with `booktabs` rules, `\caption`, and `\label`; figures → `figure` with `\includegraphics` (file name only: copy the images next to the `.tex`; a comment keeps each image's place in the vault); wide tables → `tabularx` with wrapping columns; long URLs break (`xurl`); `> [!definition]`, `> [!hypothesis]`, `> [!rq]` → numbered theorem environments; labelled equations → `equation` with `\label`; `@tab:name` and the others → `\cref`; `## Heading` → `\section` (hand-written numbers dropped); footnotes → `\footnote`. The cross-reference words (Table, Eq., Hypothesis ...) follow your labels, so the PDF reads the same as the note.
 
 **BibTeX keys.** Each `\[n\]` reference gets a key, in this order:
 

@@ -69,6 +69,8 @@ eq('short table: tabular with alignment', tt.includes('\\begin{tabular}{lr}'), t
 eq('long table: tabularx, wrapping column', tt.includes('\\begin{tabularx}{\\linewidth}{l>{\\raggedright\\arraybackslash}X}'), true);
 eq('captions and labels', ['\\caption{Short}\\label{tab:s}', '\\caption{Long}\\label{tab:l}', '\\caption{Below}\\label{fig:b}'].every((x) => tt.includes(x)), true);
 eq('figure table: escaped bar is not part of the file', tt.includes('\\includegraphics[width=0.8\\linewidth]{a.png}'), true);
+eq('figure keeps its vault path in a comment', T.toLatex(tables, { resolveImage: (f) => 'Attachments/' + f }).includes('{a.png}  % vault: Attachments/a.png'), true);
+eq('document loads xurl (long URLs break)', T.toLatex('x', { standalone: true }).includes('\\usepackage{xurl}'), true);
 
 // ---- BibTeX keys ----
 const bib = T.parseBib(fs.readFileSync(path.join(__dirname, 'fixtures', 'sample.bib'), 'utf8'));

@@ -64,6 +64,17 @@ function markEquations(el, ctx, labels) {
   });
 }
 
+// A table of more than LONG_TABLE rows (about a page) is marked, with its wrappers, so the theme lets it break across PDF pages: a
+// shorter table moves whole to the next page, but a long one would leave most of a page blank.
+const LONG_TABLE = 30;
+function markLongTables(el) {
+  const tables = el.matches && el.matches('table') ? [el] : Array.from(el.querySelectorAll('table'));
+  for (const t of tables) {
+    const long = t.rows.length > LONG_TABLE;
+    for (const x of [t, t.closest('.table-wrapper'), t.closest('.el-table')]) if (x) x.classList.toggle('srp-long-table', long);
+  }
+}
+
 // The citation number that opens a reference entry carries the hanging indent (a negative start margin in CSS).
 function markRefNumbers(el) {
   for (const entry of el.querySelectorAll('p.srp-ref-entry, .srp-ref-list > li')) {
@@ -745,7 +756,9 @@ function texTable(rows, st, cap) {
 
 function texFigure(files, cap, st) {
   const w = files.length > 1 ? `${(0.95 / files.length).toFixed(2)}\\linewidth` : '0.8\\linewidth';
-  const imgs = files.map((f) => `\\includegraphics[width=${w}]{${f.split('/').pop()}}`).join('\\hfill\n');
+  // the file name only (copy the images next to the .tex); a comment keeps where the image is in the vault
+  const where = (f) => { const p = st.resolveImage ? st.resolveImage(f) : null; return p ? `  % vault: ${p}` : ''; };
+  const imgs = files.map((f) => `\\includegraphics[width=${w}]{${f.split('/').pop()}}${where(f)}`).join('\\hfill\n');
   if (!cap) return `\\begin{center}\n${imgs}\n\\end{center}`;
   return ['\\begin{figure}[htbp]', '\\centering', imgs, `\\caption{${texInline(cap.text, st)}}${cap.id ? `\\label{${cap.id}}` : ''}`, '\\end{figure}'].join('\n');
 }
@@ -908,7 +921,7 @@ function toLatex(text, opts) {
   let title = opts.title || '';
   const first = lines.findIndex((l) => /^#{1,6}\s/.test(l));
   if (first >= 0 && /^#\s/.test(lines[first])) { title = lines[first].replace(/^#\s+/, '').trim(); lines.splice(first, 1); }
-  const st = { ids: labels.ids, footnotes, keys: opts.keys || null, refNums: new Set(referenceEntries(lines.join('\n')).map((r) => r.n)) };
+  const st = { ids: labels.ids, footnotes, keys: opts.keys || null, resolveImage: opts.resolveImage || null, refNums: new Set(referenceEntries(lines.join('\n')).map((r) => r.n)) };
   const body = texBlocks(lines, st).replace(/\n{3,}/g, '\n\n').trim();
   if (!opts.standalone) return body + '\n';
   const korean = /[가-힣]/.test(text);
@@ -922,6 +935,7 @@ function toLatex(text, opts) {
     ...(korean ? ['\\usepackage{kotex}'] : []),
     '\\usepackage{amsmath,amssymb,amsthm}',
     '\\usepackage{booktabs,graphicx,tabularx,array}',
+    '\\usepackage{xurl}',  // long URLs break anywhere instead of running into the margin
     '\\usepackage[hidelinks]{hyperref}',
     '\\usepackage[nameinlink]{cleveref}',
     '\\theoremstyle{definition}',
@@ -973,6 +987,7 @@ module.exports = class SrpCitations extends Plugin {
       step('numbered headings', () => markNumberedHeadings(el));
       step('figure tables', () => markFigureTables(el, ctx, labels));
       step('equations', () => markEquations(el, ctx, labels));
+      step('long tables', () => markLongTables(el));
       step('reference lists', () => markRefLists(el, ctx, labels));
       step('title date', () => this.markTitleDate(el, ctx, file));
     });
@@ -1119,7 +1134,8 @@ module.exports = class SrpCitations extends Plugin {
       };
       const b = await this.bibFor(file, text);
       const bibEntries = b ? bibEntriesText(b.resolved, b.bib.entries) : '';
-      const tex = toLatex(text, { standalone, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names, keys: b ? b.keys : null, bibEntries });
+      const resolveImage = (name) => { const d = this.app.metadataCache.getFirstLinkpathDest(name, file.path); return d ? d.path : null; };
+      const tex = toLatex(text, { standalone, resolveImage, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names, keys: b ? b.keys : null, bibEntries });
       await navigator.clipboard.writeText(tex);
       const missing = b ? new Set(b.resolved.filter((r) => r.entry).map((r) => r.key)).size : 0;
       new Notice((standalone ? 'Copied the LaTeX document' : 'Copied the LaTeX body') + (b ? `\nCitation keys: ${b.summary}` + (!standalone && missing ? `\n${missing} not in the .bib: run 'Copy BibTeX entries missing from the .bib'` : '') : ''), 8000);
