@@ -116,10 +116,36 @@ function isCaptionText(alt, src) {
   return alt && alt !== src && !/^\d+(x\d+)?$/.test(alt);
 }
 
+// The note's document format from its frontmatter: `cssclasses: [ieee]` or `[thesis]` (Saint Red Paper's PDF formats).
+// Read from the text itself, so reading view, Live Preview, PDF and the tests agree.
+function noteFormat(lines) {
+  if (lines[0] !== '---') return null;
+  const end = lines.indexOf('---', 1);
+  const fm = lines.slice(1, end < 0 ? 0 : end);
+  const k = fm.findIndex((l) => /^cssclass(es)?:/.test(l));
+  if (k < 0) return null;
+  let vals = fm[k].replace(/^cssclass(es)?:\s*/, '');
+  for (let j = k + 1; j < fm.length && /^\s*-\s+/.test(fm[j]); j++) vals += ' ' + fm[j];
+  const m = /\b(ieee|thesis)\b/.exec(vals);
+  return m ? m[1] : null;
+}
+const ROMAN = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
+function roman(n) { let out = ''; for (const [v, r] of ROMAN) while (n >= v) { out += r; n -= v; } return out; }
+// How a table or figure is named, by format: Table 1 (labels from the theme), Table I / Fig. 1 (ieee),
+// <Table 1-1> per chapter (thesis)
+function numLabel(kind, e, format) {
+  const word = kind === 'tab' ? tableLabel() : figureLabel();
+  if (format === 'ieee') return kind === 'tab' ? `Table ${roman(e.number)}` : `Fig. ${e.number}`;
+  if (format === 'thesis' && e.chapter) return `<${word} ${e.chapter}-${e.inChapter}>`;
+  return `${word} ${e.number}`;
+}
+
 // Tables and image embeds in reading order, numbered the same way the theme's PDF counters do.
 function collectLabels(text) {
   const lines = text.split('\n');
   const tables = [], figures = [], boxes = [], ids = new Map(), refLines = new Set();
+  const format = noteFormat(lines);
+  let chapter = 0, tabInCh = 0, figInCh = 0;  // ## headings are chapters (for thesis numbering)
   let refHeading = -1;
   lines.forEach((l, i) => { if (REF_HEADING.test(l)) refHeading = i; });
   if (refHeading >= 0) {
@@ -137,6 +163,7 @@ function collectLabels(text) {
     if (inFront) { if (i > 0 && raw === '---') inFront = false; continue; }
     if (/^\s*(```|~~~)/.test(raw)) { inFence = !inFence; continue; }
     if (inFence) continue;
+    if (/^##\s/.test(raw) && !REF_HEADING.test(raw)) { chapter++; tabInCh = 0; figInCh = 0; }
     const bm = BOX_LINE.exec(raw);
     if (bm) {
       const kind = BOX_KIND[bm[1].toLowerCase()];
@@ -165,9 +192,9 @@ function collectLabels(text) {
           if (mm) { cap = { line: j, above: false, ...splitId(mm[2]) }; break; }
           if (bare(j).trim()) break;
         }
-        const entry = { line: i, end, number: figures.length + 1, figTable: true, caption: cap ? cap.text : '', capInfo: cap, id: cap ? cap.id : null };
+        const entry = { line: i, end, number: figures.length + 1, chapter, inChapter: ++figInCh, figTable: true, caption: cap ? cap.text : '', capInfo: cap, id: cap ? cap.id : null };
         figures.push(entry);
-        if (cap && cap.id) ids.set(cap.id, { kind: 'fig', number: entry.number });
+        if (cap && cap.id) ids.set(cap.id, { kind: 'fig', number: entry.number, chapter, inChapter: entry.inChapter });
         figTableEnd = end;
         if (cap) claimedCap = cap.line;
         continue;
@@ -181,9 +208,9 @@ function collectLabels(text) {
       }
       // only a table with a caption is numbered (as with LaTeX \caption); the theme counts the same ones
       if (!cap) continue;
-      const entry = { line: i, number: tables.length + 1, caption: cap };
+      const entry = { line: i, number: tables.length + 1, chapter, inChapter: ++tabInCh, caption: cap };
       tables.push(entry);
-      if (cap && cap.id) ids.set(cap.id, { kind: 'tab', number: entry.number });
+      if (cap && cap.id) ids.set(cap.id, { kind: 'tab', number: entry.number, chapter, inChapter: entry.inChapter });
     }
     if (i <= figTableEnd) continue;
     IMG_EMBED.lastIndex = 0;
@@ -192,13 +219,13 @@ function collectLabels(text) {
       const src = m[1].split('/').pop();
       const alt = (m[2] || '').trim();
       const cap = isCaptionText(alt, src) ? splitId(alt) : { text: '', id: null };
-      const entry = { from: lineStart + (raw.length - line.length) + m.index, number: figures.length + 1, caption: cap.text, id: cap.id };
+      const entry = { from: lineStart + (raw.length - line.length) + m.index, number: figures.length + 1, chapter, inChapter: ++figInCh, caption: cap.text, id: cap.id };
       figures.push(entry);
-      if (cap.id) ids.set(cap.id, { kind: 'fig', number: entry.number });
+      if (cap.id) ids.set(cap.id, { kind: 'fig', number: entry.number, chapter, inChapter: entry.inChapter });
     }
   }
   const equations = collectEquations(lines, ids);
-  return { tables, figures, boxes, equations, ids, refLines };
+  return { tables, figures, boxes, equations, ids, refLines, format };
 }
 
 // Display math (`$$ … $$`, also inside callouts and on one line) in reading order; only labelled ones get a number.
@@ -240,8 +267,7 @@ function resolveXref(raw, labels) {
 function xrefText(id, labels) {
   const hit = labels.ids.get(id);
   if (!hit) return null;
-  if (hit.kind === 'tab') return `${tableLabel()} ${hit.number}`;
-  if (hit.kind === 'fig') return `${figureLabel()} ${hit.number}`;
+  if (hit.kind === 'tab' || hit.kind === 'fig') return numLabel(hit.kind, hit, labels.format);
   if (hit.kind === 'eq') return `${equationLabel()} (${hit.number})`;
   if (hit.kind === 'box') return `「${hit.title}」`;  // plain boxes are unnumbered: cite them by title
   const [v, d] = BOX_LABEL[hit.kind] || BOX_LABEL.box;
@@ -327,10 +353,10 @@ function livePreviewExtension(plugin) {
       const touches = (from, to) => sel.from <= to && sel.to >= from;
       const capLines = new Map();
       const gapLines = new Set();  // blank lines between a caption and its table: collapsed so the caption sits on the table
-      for (const t of this.labels.tables) if (t.caption) { capLines.set(t.caption.line, { number: t.number, re: TABLE_CAPTION, label: tableLabel, cls: 'srp-table-caption-line' }); for (let k = t.caption.line + 1; k < t.line; k++) gapLines.add(k); }
+      for (const t of this.labels.tables) if (t.caption) { capLines.set(t.caption.line, { entry: t, kind: 'tab', re: TABLE_CAPTION, cls: 'srp-table-caption-line' }); for (let k = t.caption.line + 1; k < t.line; k++) gapLines.add(k); }
       for (const f of this.labels.figures) if (f.figTable && f.capInfo) {
         const c = f.capInfo;
-        capLines.set(c.line, { number: f.number, re: FIG_CAPTION, label: figureLabel, cls: 'srp-table-caption-line srp-figure-caption-line' });
+        capLines.set(c.line, { entry: f, kind: 'fig', re: FIG_CAPTION, cls: 'srp-table-caption-line srp-figure-caption-line' });
         if (c.above) for (let k = c.line + 1; k < f.line; k++) gapLines.add(k);
         else for (let k = f.end + 1; k < c.line; k++) gapLines.add(k);
       }
@@ -345,7 +371,8 @@ function livePreviewExtension(plugin) {
             const quote = line.text.length - line.text.replace(/^(\s*>\s?)+/, '').length;
             if (m) {
               ranges.push([line.from, line.from, Decoration.line({ class: t.cls })]);
-              const prefix = numberingOn() ? `${t.label()} ${t.number}. ` : '';
+              const name = numLabel(t.kind, t.entry, this.labels.format);
+              const prefix = numberingOn() ? `${name}${this.labels.format === 'thesis' ? ' ' : '. '}` : '';
               ranges.push([line.from + quote, line.from + quote + m[1].length, Decoration.replace({ widget: new TextWidget(prefix, 'srp-caption-label') })]);
               const idm = ID_TAG.exec(line.text);
               if (idm) ranges.push([line.from + idm.index, line.from + idm.index + idm[0].length, Decoration.replace({})]);
@@ -912,7 +939,10 @@ function texBlocks(lines, st) {
 // opts: { standalone, title, date, names: { table, figure, equation, definition, hypothesis, rq } }
 function toLatex(text, opts) {
   opts = opts || {};
-  const names = Object.assign({ table: 'Table', figure: 'Figure', equation: 'Eq.', definition: 'Definition', hypothesis: 'Hypothesis', rq: 'Research Question' }, opts.names || {});
+  let names = Object.assign({ table: 'Table', figure: 'Figure', equation: 'Eq.', definition: 'Definition', hypothesis: 'Hypothesis', rq: 'Research Question' }, opts.names || {});
+  // a note in the ieee format (cssclasses: [ieee]) becomes an IEEEtran journal paper, with IEEE's words for references
+  const ieee = noteFormat(text.replace(/\r\n/g, '\n').split('\n')) === 'ieee';
+  if (ieee) names = Object.assign(names, { table: 'Table', figure: 'Fig.', equation: 'Eq.' });
   let lines = text.replace(/\r\n/g, '\n').split('\n');
   if (lines[0] === '---') { const end = lines.indexOf('---', 1); if (end > 0) lines = lines.slice(end + 1); }
   const labels = collectLabels(lines.join('\n'));
@@ -931,8 +961,10 @@ function toLatex(text, opts) {
   return [
     `% From the Obsidian note "${title}" (SRP Citations). Compile with XeLaTeX${korean ? ' (Korean text: kotex)' : ''}${opts.keys ? ' and BibTeX (latexmk -xelatex)' : ''}; copy the images next to this file.`,
     ...bib,
-    '\\documentclass[11pt]{article}',
+    ieee ? '\\documentclass[journal]{IEEEtran}' : '\\documentclass[11pt]{article}',
     ...(korean ? ['\\usepackage{kotex}'] : []),
+    // IEEEtran sets Times for pdfLaTeX; under XeLaTeX give it the same face (TeX Gyre Termes, in TeX Live)
+    ...(ieee ? ['\\usepackage{iftex}', '\\ifXeTeX\\usepackage{fontspec}\\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]\\fi'] : []),
     '\\usepackage{amsmath,amssymb,amsthm}',
     '\\usepackage{booktabs,graphicx,tabularx,array}',
     '\\usepackage{xurl}',  // long URLs break anywhere instead of running into the margin
@@ -1268,6 +1300,7 @@ module.exports = class SrpCitations extends Plugin {
         (fhost && fhost.children.length === 1 ? fhost : p).classList.add('srp-figcap-block', f.capInfo.above ? 'is-above' : 'is-below');
         p.textContent = f.caption;
         p.setAttribute('data-srp-number', String(f.number));
+        if (labels.format) p.setAttribute('data-srp-label', numLabel('fig', f, labels.format));
         continue;
       }
       const { text } = splitId(m[2]);
@@ -1280,6 +1313,7 @@ module.exports = class SrpCitations extends Plugin {
       if (info) {
         const t = labels.tables.find((x) => x.caption && x.caption.line >= info.lineStart && x.caption.line <= info.lineEnd);
         if (t) p.setAttribute('data-srp-number', String(t.number));
+        if (t && labels.format) p.setAttribute('data-srp-label', numLabel('tab', t, labels.format));
       }
     }
   }
@@ -1315,6 +1349,7 @@ module.exports = class SrpCitations extends Plugin {
       embed.setAttribute('data-srp-caption', text);
       const fig = labels.figures.find((f) => (id && f.id === id) || (!id && f.caption === text));
       if (fig) embed.setAttribute('data-srp-number', String(fig.number));
+      if (fig && labels.format) embed.setAttribute('data-srp-label', numLabel('fig', fig, labels.format));
     }
   }
 

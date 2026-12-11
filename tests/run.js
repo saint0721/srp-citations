@@ -16,7 +16,7 @@ global.getComputedStyle = () => ({ getPropertyValue: () => '' });
 global.document = { body: {} };
 const m = new Module(MAIN);
 m.filename = MAIN;
-m._compile(fs.readFileSync(MAIN, 'utf8') + '\nmodule.exports.__t = { collectLabels, xrefText, resolveXref, toLatex, texInline, parseBib, resolveBibKeys, referenceEntries, bibEntriesText, checkReferences };', MAIN);
+m._compile(fs.readFileSync(MAIN, 'utf8') + '\nmodule.exports.__t = { noteFormat, collectLabels, xrefText, resolveXref, toLatex, texInline, parseBib, resolveBibKeys, referenceEntries, bibEntriesText, checkReferences };', MAIN);
 const T = m.exports.__t;
 
 let fail = 0;
@@ -43,6 +43,23 @@ eq('xref eq', T.xrefText('eq:newton', L), 'Eq. (2)');
 eq('xref with a Hangul particle', T.resolveXref('eq:energy와', L), { txt: 'Eq. (1)', len: 10 });
 eq('xref Hangul id', T.resolveXref('eq:한글은', L), { txt: 'Eq. (3)', len: 6 });
 eq('xref unknown', T.resolveXref('eq:none', L).txt, null);
+
+// ---- document formats (cssclasses: ieee / thesis) ----
+eq('format: inline list', T.noteFormat(['---', 'cssclasses: [booktabs, ieee]', '---']), 'ieee');
+eq('format: block list', T.noteFormat(['---', 'cssclasses:', '  - thesis', '---']), 'thesis');
+eq('format: none', T.noteFormat(['---', 'tags: [x]', '---']), null);
+const fmtNote = (f) => ['---', `cssclasses: [${f}]`, '---', '# T', '', '## One', '',
+  'Table: A {#tab:a}', '', '| x |', '| - |', '| 1 |', '',
+  '## Two', '', 'Table: B {#tab:b}', '', '| x |', '| - |', '| 1 |', '',
+  'Table: C {#tab:c}', '', '| x |', '| - |', '| 1 |', '', '![[f.png|Fig {#fig:f}]]', '',
+  '## References', '\\[1\\] x'].join('\n');
+const LI = T.collectLabels(fmtNote('ieee')), LT = T.collectLabels(fmtNote('thesis')), LD = T.collectLabels(fmtNote('x'));
+eq('ieee: Table I / III, Fig. 1', [T.xrefText('tab:a', LI), T.xrefText('tab:c', LI), T.xrefText('fig:f', LI)], ['Table I', 'Table III', 'Fig. 1']);
+eq('thesis: numbered per chapter', [T.xrefText('tab:a', LT), T.xrefText('tab:b', LT), T.xrefText('tab:c', LT), T.xrefText('fig:f', LT)], ['<Table 1-1>', '<Table 2-1>', '<Table 2-2>', '<Figure 2-1>']);
+eq('no format: Table 3', T.xrefText('tab:c', LD), 'Table 3');
+const ieeeDoc = T.toLatex(fmtNote('ieee'), { standalone: true });
+eq('ieee note: IEEEtran journal class, IEEE words', [ieeeDoc.includes('\\documentclass[journal]{IEEEtran}'), ieeeDoc.includes('\\crefname{figure}{Fig.}{Fig.}')], [true, true]);
+eq('other notes: article', T.toLatex(fmtNote('x'), { standalone: true }).includes('\\documentclass[11pt]{article}'), true);
 
 // ---- inline LaTeX ----
 const st = { ids: L.ids, footnotes: new Map([['1', 'A *note*.']]) };

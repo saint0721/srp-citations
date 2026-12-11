@@ -67,6 +67,13 @@ What becomes what: `[n]` → `\cite{key}` with BibTeX keys (below); captioned ta
 - **Copy BibTeX entries missing from the .bib**: the entries from 2 and 3, to append to your `.bib`.
 - The LaTeX document carries every entry it needs in `filecontents` and ends with `\bibliography`, so the one file compiles on its own (`latexmk -xelatex`); the body leaves the list to your paper's `\bibliography`.
 
+### Document formats
+
+With Saint Red Paper's PDF formats (`cssclasses: [ieee]` or `[thesis]` in a note's properties), numbering follows the format in captions and cross-references:
+
+- `ieee`: `Table I`, `Fig. 1`; **Copy note as a LaTeX document** makes an IEEEtran journal paper (`\documentclass[journal]{IEEEtran}`, Times under XeLaTeX too).
+- `thesis`: tables and figures numbered per chapter, each `##` heading a chapter: `<Table 1-1>`, `<Figure 2-1>`, with your Table and Figure labels.
+
 ## Checking references
 
 Command **Check references against the library**: every `\[n\]` entry is looked up in your paper's `.bib` (the same BibTeX file setting or `bibliography` property as above) and in your Zotero library (the app or the CSL JSON file), by DOI or title. A window lists:
