@@ -414,12 +414,12 @@ const ZOTERO_API = 'http://127.0.0.1:23119/api/users/0';
 
 function fromZoteroApi(x) {
   const d = x.data || x;
-  return { key: d.key, type: d.itemType, title: d.title || '', creators: (d.creators || []).filter((c) => !c.creatorType || c.creatorType === 'author' || c.creatorType === 'editor').map((c) => ({ family: c.lastName || c.name || '', given: c.firstName || '' })),
+  return { key: d.key, citationKey: d.citationKey || '', type: d.itemType, title: d.title || '', creators: (d.creators || []).filter((c) => !c.creatorType || c.creatorType === 'author' || c.creatorType === 'editor').map((c) => ({ family: c.lastName || c.name || '', given: c.firstName || '' })),
     venue: d.publicationTitle || d.proceedingsTitle || d.bookTitle || d.conferenceName || d.repository || d.websiteTitle || d.publisher || d.institution || d.university || '', year: (/\d{4}/.exec(d.date || '') || [''])[0], doi: d.DOI || '', url: d.url || '' };
 }
 function fromCsl(x) {
   const year = x.issued && x.issued['date-parts'] && x.issued['date-parts'][0] ? String(x.issued['date-parts'][0][0] || '') : ((/\d{4}/.exec((x.issued && x.issued.raw) || '') || [''])[0]);
-  return { key: x.id || x['citation-key'] || x.title, type: x.type, title: x.title || '', creators: (x.author || x.editor || []).map((c) => ({ family: c.family || c.literal || '', given: c.given || '' })),
+  return { key: x.id || x['citation-key'] || x.title, citationKey: x['citation-key'] || x.id || '', type: x.type, title: x.title || '', creators: (x.author || x.editor || []).map((c) => ({ family: c.family || c.literal || '', given: c.given || '' })),
     venue: x['container-title'] || x['collection-title'] || x.publisher || '', year, doi: x.DOI || '', url: x.URL || '' };
 }
 // "A. Author, B. Author, and C. Author" (up to three, then "et al."); Hangul names as written
@@ -462,9 +462,135 @@ class SrpSettings extends PluginSettingTab {
       .addDropdown((d) => d.addOption('app', 'Zotero app').addOption('file', 'CSL JSON file').setValue(this.plugin.settings.zoteroSource).onChange(async (v) => { this.plugin.settings.zoteroSource = v; await this.plugin.saveSettings(); }));
     new Setting(el).setName('CSL JSON file').setDesc('Vault path of the export, used when the source is a file and as a fallback when Zotero is not running.')
       .addText((t) => t.setPlaceholder('References/library.json').setValue(this.plugin.settings.cslPath).onChange(async (v) => { this.plugin.settings.cslPath = v.trim(); await this.plugin.saveSettings(); }));
+    new Setting(el).setName('LaTeX').setHeading();
+    new Setting(el).setName('BibTeX file')
+      .setDesc('The paper\'s .bib (an absolute path, ~ for home, or a vault path). References found in it keep its keys; a note\'s `bibliography` property overrides this. Empty: keys come from Zotero or the reference text.')
+      .addText((t) => t.setPlaceholder('~/papers/main.bib').setValue(this.plugin.settings.bibPath).onChange(async (v) => { this.plugin.settings.bibPath = v.trim(); await this.plugin.saveSettings(); }));
     new Setting(el).setName('New reference section heading').setDesc('Used when a note has no reference section yet.')
       .addText((t) => t.setValue(this.plugin.settings.refHeading).onChange(async (v) => { this.plugin.settings.refHeading = v.trim() || 'References'; await this.plugin.saveSettings(); }));
   }
+}
+
+// ---------- BibTeX: a key and an entry for each reference ----------
+// Each `\[n\]` reference gets a BibTeX key, in this order: the entry already in the paper's .bib (same DOI or title:
+// its key is kept and no new entry is written), the Zotero item (its citation key if it has one, else a generated
+// key, and an entry built from the item), or the reference line itself (a @misc entry holding its text).
+
+function bibField(body, name) {
+  const m = new RegExp(`(?:^|[,\\s])${name}\\s*=\\s*`, 'i').exec(body);
+  if (!m) return '';
+  let i = m.index + m[0].length;
+  if (body[i] === '"') { const j = body.indexOf('"', i + 1); return j > 0 ? body.slice(i + 1, j) : ''; }
+  if (body[i] !== '{') { const v = /^[^,}\n]*/.exec(body.slice(i)); return v ? v[0].trim() : ''; }
+  let depth = 0, j = i;
+  for (; j < body.length; j++) { if (body[j] === '{') depth++; else if (body[j] === '}' && --depth === 0) break; }
+  return body.slice(i + 1, j);
+}
+
+// @type{key, field = {…}, …} entries: key, title, doi (braces and TeX accents dropped from the title)
+function parseBib(text) {
+  const out = [];
+  const re = /@(\w+)\s*\{\s*([^,\s]+)\s*,/g;
+  let m;
+  while ((m = re.exec(text))) {
+    if (/^(comment|string|preamble)$/i.test(m[1])) continue;
+    const next = text.indexOf('\n@', m.index + 1);
+    const body = text.slice(m.index + m[0].length, next < 0 ? text.length : next);
+    out.push({ raw: text.slice(m.index, next < 0 ? text.length : next).trim(), key: m[2], title: bibField(body, 'title').replace(/\\["'`^~=.]|[{}]/g, ''), doi: bibField(body, 'doi').toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, '') });
+  }
+  return out;
+}
+
+// `\[n\] text` lines under the reference heading
+function referenceEntries(text) {
+  const lines = text.split('\n');
+  let head = -1;
+  lines.forEach((l, i) => { if (REF_HEADING.test(l)) head = i; });
+  const out = [];
+  if (head < 0) return out;
+  for (let i = head + 1; i < lines.length; i++) {
+    if (/^#{1,6}\s/.test(lines[i])) break;
+    const m = REF_LINE.exec(lines[i]);
+    if (m) out.push({ n: Number(m[3]), text: m[6] });
+  }
+  return out;
+}
+
+const DOI_IN = /\b(10\.\d{4,9}\/[^\s,;)\]]+?)(?=[.,;)\]]?(?:\s|$))/i;
+function matchRef(ref, list, titleOf, doiOf) {
+  const doi = (DOI_IN.exec(ref.text) || [])[1];
+  if (doi) { const hit = list.find((x) => doiOf(x) && doiOf(x).toLowerCase() === doi.toLowerCase()); if (hit) return hit; }
+  const t = normTitle(ref.text);
+  return list.find((x) => { const nt = normTitle(titleOf(x)); return nt.length > 8 && t.includes(nt); }) || null;
+}
+
+const STOP = new Set(['a', 'an', 'the', 'on', 'of', 'in', 'for', 'and', 'to', 'with', 'from', 'towards', 'toward', 'via']);
+const ascii = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+function makeKey(family, year, title, used) {
+  const word = ((title || '').split(/\s+/).map(ascii).find((w) => w && !STOP.has(w)) || '');
+  let base = (ascii(family) || 'ref') + (year || '') + word;
+  let key = base, k = 0;
+  while (used.has(key)) key = base + String.fromCharCode(97 + k++);
+  used.add(key);
+  return key;
+}
+
+const BIB_TYPE = { journalArticle: 'article', 'article-journal': 'article', conferencePaper: 'inproceedings', 'paper-conference': 'inproceedings', book: 'book', bookSection: 'incollection', chapter: 'incollection', thesis: 'phdthesis', report: 'techreport' };
+const VENUE_FIELD = { article: 'journal', inproceedings: 'booktitle', incollection: 'booktitle', book: 'publisher', techreport: 'institution', phdthesis: 'school' };
+const bibVal = (s) => String(s).replace(/[{}]/g, '').replace(/([&%#_])/g, '\\$1');
+function bibEntry(type, key, fields) {
+  const rows = Object.entries(fields).filter(([, v]) => v).map(([k, v]) => `  ${k.padEnd(9)} = {${v}}`);
+  return `@${type}{${key},\n${rows.join(',\n')}\n}`;
+}
+function itemBibtex(it, key) {
+  const type = BIB_TYPE[it.type] || 'misc';
+  const fields = {
+    author: it.creators.map((c) => (c.given ? `${bibVal(c.family)}, ${bibVal(c.given)}` : `{${bibVal(c.family)}}`)).join(' and '),
+    title: `{${bibVal(it.title)}}`,
+    [VENUE_FIELD[type] || 'howpublished']: it.venue ? bibVal(it.venue) : '',
+    year: it.year,
+    doi: it.doi,
+    url: it.doi ? '' : it.url,
+  };
+  return bibEntry(type, key, fields);
+}
+function textBibtex(ref, key) {
+  const link = /\[([^\]]+)\]\((https?:[^)\s]+)\)/.exec(ref.text);
+  const text = link ? link[1] : ref.text;
+  return bibEntry('misc', key, { note: bibVal(text.replace(/\.$/, '')), url: link ? link[2] : '' });
+}
+
+// refs: [{ n, text }]; bib: parseBib(...) entries of the paper's .bib; items: Zotero items (fromZoteroApi / fromCsl)
+// → [{ n, key, entry (null when the .bib already has it), source: 'bib' | 'zotero' | 'text' }]
+function resolveBibKeys(refs, bib, items) {
+  const used = new Set((bib || []).map((b) => b.key));
+  return refs.map((ref) => {
+    const b = bib && bib.length ? matchRef(ref, bib, (x) => x.title, (x) => x.doi) : null;
+    if (b) return { n: ref.n, key: b.key, entry: null, source: 'bib' };
+    const it = items && items.length ? matchRef(ref, items, (x) => x.title, (x) => x.doi) : null;
+    if (it) {
+      const own = it.citationKey && !used.has(it.citationKey) ? it.citationKey : null;
+      if (own) used.add(own);
+      const key = own || makeKey(it.creators[0] && it.creators[0].family, it.year, it.title, used);
+      return { n: ref.n, key, entry: itemBibtex(it, key), source: 'zotero' };
+    }
+    const year = (/\b(19|20)\d{2}\b/.exec(ref.text) || [''])[0];
+    const first = ref.text.replace(/^\[|\]\(.*$/g, '').split(/[,\s]+/).find((w) => /[A-Za-z]{2,}/.test(w) && !/^[A-Z]\.$/.test(w)) || '';
+    const key = makeKey(first, year, ref.text.split(',')[1] || '', used);
+    return { n: ref.n, key, entry: textBibtex(ref, key), source: 'text' };
+  });
+}
+
+// The entries a document needs, once per key: new ones as built, known ones copied from the .bib
+function bibEntriesText(resolved, bib) {
+  const seen = new Set(), out = [];
+  for (const r of resolved) {
+    if (seen.has(r.key)) continue;
+    seen.add(r.key);
+    const e = r.entry || ((bib || []).find((x) => x.key === r.key) || {}).raw;
+    if (e) out.push(e);
+  }
+  return out.join('\n\n');
 }
 
 // ---------- LaTeX: the note as LaTeX source ----------
@@ -478,12 +604,14 @@ const IMG_FILE = /\.(png|jpe?g|gif|svg|webp|avif|bmp|pdf)$/i;
 const TEX_HEADINGS = ['section', 'section', 'subsection', 'subsubsection', 'paragraph', 'paragraph'];
 const TEX_ENVS = { definition: 'definition', hypothesis: 'hypothesis', rq: 'researchq' };  // \rq is a LaTeX quote command
 
-function citeKeys(inner) {
+// [1, 3–5] → the BibTeX keys of 1, 3, 4, 5 (r1 … when no key is known)
+function citeKeys(inner, st) {
+  const key = (n) => (st && st.keys && st.keys.get(n)) || `r${n}`;
   const out = [];
   for (const part of inner.split(',')) {
     const r = part.trim().split(/\s*[\u2013-]\s*/).map(Number);
-    if (r.length === 2 && r[0] <= r[1]) for (let k = r[0]; k <= r[1]; k++) out.push(`r${k}`);
-    else out.push(`r${r[0]}`);
+    if (r.length === 2 && r[0] <= r[1]) for (let k = r[0]; k <= r[1]; k++) out.push(key(k));
+    else out.push(key(r[0]));
   }
   return out.join(',');
 }
@@ -499,7 +627,7 @@ function texInline(s, st) {
     [/!\[[^\]]*\]\([^)]*\)/, () => ''],
     [/\[([^\]]+)\]\((https?:[^)\s]+)\)/, (m) => `\\href{${m[2].replace(/[%#]/g, '\\$&')}}{${texInline(m[1], st)}}`],
     [/\[\^([^\]]+)\]/, (m) => (st.footnotes.has(m[1]) ? `\\footnote{${texInline(st.footnotes.get(m[1]), st)}}` : '')],
-    [/\\?\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\\?\]/, (m) => `\\cite{${citeKeys(m[1])}}`],
+    [/\\?\[(\d+(?:\s*[,\u2013-]\s*\d+)*)\\?\]/, (m) => `\\cite{${citeKeys(m[1], st)}}`],
     [/@((?:tab|fig|box|def|hyp|rq|eq):[\w\-.ㄱ-힝]+)/, (m) => {
       const raw = m[1];
       for (let n = raw.length; n > 0; n--) {
@@ -601,7 +729,8 @@ function texBlocks(lines, st) {
         const items = [];
         i++;
         while (i < lines.length && !/^#{1,6}\s/.test(lines[i])) { const m = REF_LINE.exec(lines[i]); if (m) items.push(`\\bibitem{r${m[3]}} ${texInline(m[6], st)}`); i++; }
-        if (items.length) out.push(['\\begin{thebibliography}{99}', ...items, '\\end{thebibliography}'].join('\n'));
+        // with BibTeX keys the list comes from the .bib (\\bibliography), not from the note
+        if (items.length && !st.keys) out.push(['\\begin{thebibliography}{99}', ...items, '\\end{thebibliography}'].join('\n'));
         continue;
       }
       const title = h[2].replace(/^\s*(\d+(\.\d+)*|[IVX]+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\.?\s+/, '').trim();
@@ -711,13 +840,16 @@ function toLatex(text, opts) {
   let title = opts.title || '';
   const first = lines.findIndex((l) => /^#{1,6}\s/.test(l));
   if (first >= 0 && /^#\s/.test(lines[first])) { title = lines[first].replace(/^#\s+/, '').trim(); lines.splice(first, 1); }
-  const st = { ids: labels.ids, footnotes };
+  const st = { ids: labels.ids, footnotes, keys: opts.keys || null };
   const body = texBlocks(lines, st).replace(/\n{3,}/g, '\n\n').trim();
   if (!opts.standalone) return body + '\n';
   const korean = /[가-힣]/.test(text);
   const cn = (env, name) => `\\crefname{${env}}{${name}}{${name}}\\Crefname{${env}}{${name}}{${name}}`;
+  // BibTeX entries travel inside the document (filecontents), so the one file compiles on its own (latexmk -xelatex)
+  const bib = opts.keys && opts.bibEntries ? ['\\begin{filecontents*}[overwrite]{\\jobname.bib}', opts.bibEntries, '\\end{filecontents*}'] : [];
   return [
-    `% From the Obsidian note "${title}" (SRP Citations). Compile with XeLaTeX${korean ? ' (Korean text: kotex)' : ''}; copy the images next to this file.`,
+    `% From the Obsidian note "${title}" (SRP Citations). Compile with XeLaTeX${korean ? ' (Korean text: kotex)' : ''}${opts.keys ? ' and BibTeX (latexmk -xelatex)' : ''}; copy the images next to this file.`,
+    ...bib,
     '\\documentclass[11pt]{article}',
     ...(korean ? ['\\usepackage{kotex}'] : []),
     '\\usepackage{amsmath,amssymb,amsthm}',
@@ -739,6 +871,7 @@ function toLatex(text, opts) {
     '',
     body,
     '',
+    ...(opts.keys ? ['\\bibliographystyle{unsrt}', '\\bibliography{\\jobname}', ''] : []),
     '\\end{document}',
     '',
   ].join('\n');
@@ -792,8 +925,9 @@ module.exports = class SrpCitations extends Plugin {
     this.addCommand({ id: 'estimate-pdf-pages', name: 'Estimate PDF pages', callback: () => this.updatePages(true) });
     this.addCommand({ id: 'copy-latex', name: 'Copy note as LaTeX', checkCallback: (checking) => this.copyLatex(false, checking) });
     this.addCommand({ id: 'copy-latex-document', name: 'Copy note as a LaTeX document', checkCallback: (checking) => this.copyLatex(true, checking) });
+    this.addCommand({ id: 'copy-bibtex', name: 'Copy BibTeX entries missing from the .bib', checkCallback: (checking) => this.copyBibtex(checking) });
     this.addCommand({ id: 'insert-zotero-citation', name: 'Insert citation from Zotero', editorCallback: (editor, view) => this.insertFromZotero(editor, view) });
-    this.settings = Object.assign({ zoteroSource: 'app', cslPath: '', refHeading: 'References' }, (await this.loadData()) || {});
+    this.settings = Object.assign({ zoteroSource: 'app', cslPath: '', refHeading: 'References', bibPath: '' }, (await this.loadData()) || {});
     this.addSettingTab(new SrpSettings(this.app, this));
     this.registerEvent(this.app.workspace.on('active-leaf-change', () => this.schedulePages(300)));
     this.registerEvent(this.app.vault.on('modify', (f) => {
@@ -811,7 +945,7 @@ module.exports = class SrpCitations extends Plugin {
   async saveSettings() { await this.saveData(this.settings); }
 
   // the library, cached for five minutes: the Zotero app when it answers (or when chosen), else the CSL JSON file
-  async zoteroItems() {
+  async zoteroItems(quiet) {
     if (this.zCache && Date.now() - this.zCache.t < 300000) return this.zCache.items;
     let items = null, why = '';
     if (this.settings.zoteroSource === 'app') {
@@ -830,7 +964,7 @@ module.exports = class SrpCitations extends Plugin {
       try { const raw = await this.app.vault.adapter.read(normalizePath(this.settings.cslPath)); const j = JSON.parse(raw); items = (Array.isArray(j) ? j : j.items || []).map(fromCsl).filter((it) => it.title); }
       catch (e) { why = (why ? why + '; ' : '') + 'CSL JSON 파일을 읽지 못함: ' + this.settings.cslPath; }
     }
-    if (!items) { new Notice('Zotero 문헌을 가져오지 못함' + (why ? ': ' + why : '') + '. SRP Citations 설정을 확인.', 8000); return null; }
+    if (!items) { if (!quiet) new Notice('Zotero 문헌을 가져오지 못함' + (why ? ': ' + why : '') + '. SRP Citations 설정을 확인.', 8000); return null; }
     this.zCache = { t: Date.now(), items };
     return items;
   }
@@ -870,8 +1004,38 @@ module.exports = class SrpCitations extends Plugin {
     }
   }
 
+  // The paper's .bib: the note's `bibliography` property, else the setting. Paths outside the vault need the desktop app.
+  async readBib(file) {
+    const fm = (this.app.metadataCache.getFileCache(file) || {}).frontmatter || {};
+    let p = fm.bibliography || this.settings.bibPath;
+    if (Array.isArray(p)) p = p[0];
+    if (!p) return { path: '', entries: [] };
+    p = String(p).trim();
+    let text = null;
+    try {
+      if (/^(~|\/|[A-Za-z]:\\)/.test(p)) {
+        const os = require('os'), fs = require('fs');
+        text = fs.readFileSync(p.replace(/^~(?=\/|$)/, os.homedir()), 'utf8');
+      } else text = await this.app.vault.adapter.read(normalizePath(p));
+    } catch (e) { new Notice('BibTeX 파일을 읽지 못함: ' + p, 6000); return { path: p, entries: [] }; }
+    return { path: p, entries: parseBib(text) };
+  }
+
+  // keys for every reference of the note: the .bib first, then Zotero (asked quietly), then the reference text
+  async bibFor(file, text) {
+    const refs = referenceEntries(text);
+    if (!refs.length) return null;
+    const bib = await this.readBib(file);
+    const unmatched = refs.some((r) => !matchRef(r, bib.entries, (x) => x.title, (x) => x.doi));
+    const items = unmatched ? (await this.zoteroItems(true)) || [] : [];
+    const resolved = resolveBibKeys(refs, bib.entries, items);
+    const count = (src) => resolved.filter((r) => r.source === src).length;
+    return { resolved, bib, keys: new Map(resolved.map((r) => [r.n, r.key])), summary: `.bib ${count('bib')} · Zotero ${count('zotero')} · 글에서 ${count('text')}` };
+  }
+
   // The note as LaTeX on the clipboard: the body alone (to paste into a paper) or a whole document with a preamble.
-  // Labels follow the theme's Style Settings (Table, Figure, Eq., Hypothesis ...), so \cref prints the same words.
+  // Citations use BibTeX keys (see bibFor); the document carries its entries in filecontents. Labels follow the
+  // theme's Style Settings (Table, Figure, Eq., Hypothesis ...), so \cref prints the same words.
   copyLatex(standalone, checking) {
     const file = this.app.workspace.getActiveFile();
     if (!file || file.extension !== 'md') return false;
@@ -884,10 +1048,29 @@ module.exports = class SrpCitations extends Plugin {
         table: tableLabel(), figure: figureLabel(), equation: equationLabel(),
         definition: cssLabel(...BOX_LABEL.def), hypothesis: cssLabel(...BOX_LABEL.hyp), rq: cssLabel(...BOX_LABEL.rq),
       };
-      const tex = toLatex(text, { standalone, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names });
+      const b = await this.bibFor(file, text);
+      const bibEntries = b ? bibEntriesText(b.resolved, b.bib.entries) : '';
+      const tex = toLatex(text, { standalone, title: file.basename, date: raw ? String(Array.isArray(raw) ? raw[0] : raw).slice(0, 10) : '', names, keys: b ? b.keys : null, bibEntries });
       await navigator.clipboard.writeText(tex);
-      new Notice(standalone ? 'LaTeX 문서를 클립보드에 복사함' : 'LaTeX 본문을 클립보드에 복사함');
+      const missing = b ? new Set(b.resolved.filter((r) => r.entry).map((r) => r.key)).size : 0;
+      new Notice((standalone ? 'LaTeX 문서를 클립보드에 복사함' : 'LaTeX 본문을 클립보드에 복사함') + (b ? `\n인용 키: ${b.summary}` + (!standalone && missing ? `\n.bib에 없는 ${missing}개는 명령 'Copy BibTeX entries missing from the .bib'로 복사` : '') : ''), 8000);
     })().catch((e) => { console.error('srp-citations: latex', e); new Notice('LaTeX 변환 실패: ' + e.message); });
+    return true;
+  }
+
+  // BibTeX entries for the note's references that the paper's .bib does not have yet, to append to it
+  copyBibtex(checking) {
+    const file = this.app.workspace.getActiveFile();
+    if (!file || file.extension !== 'md') return false;
+    if (checking) return true;
+    (async () => {
+      const b = await this.bibFor(file, await this.app.vault.cachedRead(file));
+      if (!b) { new Notice('참고문헌 목록이 없음'); return; }
+      const entries = [...new Set(b.resolved.filter((r) => r.entry).map((r) => r.entry))];
+      if (!entries.length) { new Notice(`모든 참고문헌이 이미 ${b.bib.path || '.bib'}에 있음`); return; }
+      await navigator.clipboard.writeText(entries.join('\n\n') + '\n');
+      new Notice(`BibTeX 항목 ${entries.length}개를 클립보드에 복사함 (${b.summary})`, 8000);
+    })().catch((e) => { console.error('srp-citations: bibtex', e); new Notice('BibTeX 변환 실패: ' + e.message); });
     return true;
   }
 

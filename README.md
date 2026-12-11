@@ -56,7 +56,16 @@ Obsidian's math renderer rejects `\label`, and text after the closing `$$` break
 - **Copy note as LaTeX**: the body, ready to paste into a paper.
 - **Copy note as a LaTeX document**: the same with a preamble (`amsthm`, `booktabs`, `graphicx`, `hyperref`, `cleveref`; `kotex` when the note has Korean text), for XeLaTeX.
 
-What becomes what: `[n]` → `\cite{rn}` and the reference list → `thebibliography`; captioned tables → `table` with `booktabs` rules, `\caption`, and `\label`; figures → `figure` with `\includegraphics` (file name only: copy the images next to the `.tex`); `> [!definition]`, `> [!hypothesis]`, `> [!rq]` → numbered theorem environments; labelled equations → `equation` with `\label`; `@tab:name` and the others → `\cref`; `## Heading` → `\section` (hand-written numbers dropped); footnotes → `\footnote`. The cross-reference words (Table, Eq., Hypothesis ...) follow your labels, so the PDF reads the same as the note.
+What becomes what: `[n]` → `\cite{key}` with BibTeX keys (below); captioned tables → `table` with `booktabs` rules, `\caption`, and `\label`; figures → `figure` with `\includegraphics` (file name only: copy the images next to the `.tex`); `> [!definition]`, `> [!hypothesis]`, `> [!rq]` → numbered theorem environments; labelled equations → `equation` with `\label`; `@tab:name` and the others → `\cref`; `## Heading` → `\section` (hand-written numbers dropped); footnotes → `\footnote`. The cross-reference words (Table, Eq., Hypothesis ...) follow your labels, so the PDF reads the same as the note.
+
+**BibTeX keys.** Each `\[n\]` reference gets a key, in this order:
+
+1. **Your paper's `.bib`**: set it in Settings → SRP Citations → BibTeX file, or per note with a `bibliography` property (`~/papers/main.bib`). A reference with the same DOI or title keeps the key the paper already uses, and no new entry is made for it.
+2. **Zotero** (the library source above, asked quietly): its citation key if it has one, else `family` + `year` + first title word (`vaswani2017attention`), with an entry built from the item.
+3. **The reference line itself**: a `@misc` entry holding its text.
+
+- **Copy BibTeX entries missing from the .bib**: the entries from 2 and 3, to append to your `.bib`.
+- The LaTeX document carries every entry it needs in `filecontents` and ends with `\bibliography`, so the one file compiles on its own (`latexmk -xelatex`); the body leaves the list to your paper's `\bibliography`.
 
 ## Citing from Zotero
 
@@ -77,8 +86,9 @@ Export with Obsidian's own **Export to PDF**. Captions and boxes keep their numb
 
 - Obsidian `1.4.0` or later. It uses no desktop-only APIs, so it is not limited to desktop.
 - Any theme; [Saint Red Paper](https://github.com/saint0721/saint-red-paper) is recommended for the full paper look and its numbering and label options.
-- Network: only when you insert a citation with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
-- Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo. The LaTeX commands only write to the clipboard.
+- Network: only when you insert a citation, or copy a note as LaTeX or BibTeX, with the Zotero app as the source, the plugin asks Zotero on this computer (`http://127.0.0.1:23119`) for your library. Nothing leaves your computer. No telemetry.
+- Files outside the vault: only the `.bib` you name in the settings or a note's `bibliography` property, read when you run a LaTeX or BibTeX command (desktop app).
+- Stored: the three Zotero settings above, in the plugin's own settings file. The only command that changes a note is **Renumber citations**, which you run yourself and can undo. The LaTeX and BibTeX commands only write to the clipboard; they read the `.bib` you point them to.
 
 ## Install
 
